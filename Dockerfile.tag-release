@@ -1,0 +1,18 @@
+# Buildx supplies the compiled context from this run's GitHub Release archives.
+FROM alpine:3.23 AS runtime
+RUN apk add --no-cache tzdata nano ca-certificates && update-ca-certificates
+VOLUME /conf
+
+FROM runtime AS nps
+ARG TARGETARCH
+COPY --from=compiled /${TARGETARCH}/nps /nps
+COPY web/ /web/
+COPY conf/nps.conf /nps.conf.sample
+COPY geodata/ /
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
+CMD ["/entrypoint.sh"]
+
+FROM runtime AS npc
+ARG TARGETARCH
+COPY --from=compiled /${TARGETARCH}/npc /npc
+ENTRYPOINT ["/npc", "-disable_remote_update"]

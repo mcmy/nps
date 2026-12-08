@@ -1,0 +1,87 @@
+name: Build tagged release archives
+
+on:
+  workflow_call:
+    inputs:
+      groups:
+        type: string
+        required: true
+      go-version:
+        type: string
+        required: true
+      modules-key:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  archives:
+    name: Build ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.groups) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version: ${{ inputs.go-version }}
+          cache: false
+
+      - name: Restore shared Go modules
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ inputs.modules-key }}
+
+      - name: Cache compiled Go packages for this group
+        uses: actions/cache@v5
+        with:
+          path: ${{ steps.go.outputs.GOCACHE }}
+          key: tag-release-build-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ matrix.group }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/build_release_assets.sh', '.github/tag-release-targets.json') }}
+
+      - name: Build archives
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          bash scripts/build_release_assets.sh "${targets[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(matrix.group, 'image-') }}
+        with:
+          name: tag-release-${{ matrix.group }}
+          path: '*.tar.gz'
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(matrix.group, 'image-')
+        with:
+          name: tag-release-${{ matrix.group }}-npc
+          path: '*_client.tar.gz'
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(matrix.group, 'image-')
+        with:
+          name: tag-release-${{ matrix.group }}-nps
+          path: '*_server.tar.gz'
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true

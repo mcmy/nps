@@ -5,6 +5,7 @@
 .vscode/
 *.tar.gz
 *.json
+!.github/tag-release-targets.json
 !client/launch/testdata/*.json
 *.tmp
 

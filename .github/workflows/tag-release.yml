@@ -1,0 +1,335 @@
+name: Publish version tag
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tag-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.repository == 'mcmy/nps' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      namespace: ${{ steps.version.outputs.namespace }}
+      image-groups: ${{ steps.groups.outputs.images }}
+      archive-groups: ${{ steps.groups.outputs.archives }}
+      go-version: ${{ steps.go.outputs.go-version }}
+      modules-key: ${{ steps.modules.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate tag and source version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          pattern="^v$number\.$number\.$number(-$identifier(\.$identifier)*)?$"
+          if [[ ! "$TAG" =~ $pattern || ${#TAG} -gt 128 ]]; then
+            echo "::error::Expected vX.Y.Z or vX.Y.Z-prerelease (up to 128 characters)"
+            exit 1
+          fi
+          version=$(sed -n 's/^const VERSION = "\(.*\)"$/\1/p' lib/version/version.go)
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG must match lib/version.VERSION (v$version)"
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$TAG" == *-* ]]; then
+            prerelease=true
+          fi
+          {
+            echo "tag=$TAG"
+            echo "prerelease=$prerelease"
+            echo "namespace=ghcr.io/$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Read target groups
+        id: groups
+        run: |
+          echo "images=$(jq -c .images .github/tag-release-targets.json)" >> "$GITHUB_OUTPUT"
+          echo "archives=$(jq -c .archives .github/tag-release-targets.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: false
+
+      - name: Check shared Go modules cache
+        uses: actions/cache/restore@v5
+        id: modules
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: tag-release-modules-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          lookup-only: true
+
+      - name: Download Go modules
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: go mod download
+
+      - name: Save shared Go modules
+        if: steps.modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+
+  build-image-archives:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tag-release-archives.yml
+    with:
+      groups: ${{ needs.version.outputs.image-groups }}
+      go-version: ${{ needs.version.outputs.go-version }}
+      modules-key: ${{ needs.version.outputs.modules-key }}
+
+  build-other-archives:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tag-release-archives.yml
+    with:
+      groups: ${{ needs.version.outputs.archive-groups }}
+      go-version: ${{ needs.version.outputs.go-version }}
+      modules-key: ${{ needs.version.outputs.modules-key }}
+
+  build-special-archives:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        bundle: [legacy, android]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        if: matrix.bundle == 'android'
+        id: go
+        with:
+          go-version: ${{ needs.version.outputs.go-version }}
+          cache: false
+
+      - name: Restore shared Go modules
+        if: matrix.bundle == 'android'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ needs.version.outputs.modules-key }}
+
+      - name: Build Windows 7 packages and legacy SDK
+        if: matrix.bundle == 'legacy'
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          sdk="$RUNNER_TEMP/go-win7"
+          archive="$RUNNER_TEMP/go-win7.zip"
+          curl -fsSL --retry 3 -o "$archive" \
+            https://github.com/XTLS/go-win7/releases/download/patched-1.27.4/go-for-win7-linux-amd64.zip
+          printf '%s  %s\n' '057979a62b77ce5104644b1ea413fdf41c1bed5d22523ad99d464fbf03d22f6d' "$archive" |
+            sha256sum --check
+          unzip -q "$archive" -d "$sdk"
+          export GOROOT="$sdk" PATH="$sdk/bin:$PATH"
+          go version
+          bash scripts/build_assets_old.sh
+
+      - name: Build Android native libraries
+        if: matrix.bundle == 'android'
+        env:
+          API: '24'
+          NDK_VERSION: r28c
+          NDK: ${{ runner.temp }}/ndk-cache/android-ndk-r28c
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl unzip jq tar binutils
+          bash scripts/build_android.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tag-release-${{ matrix.bundle }}
+          path: '*.tar.gz'
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  images:
+    needs: [version, build-image-archives]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: nps
+            package: server
+          - image: npc
+            package: client
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tag-release-image-*-${{ matrix.image }}
+          path: ${{ runner.temp }}/archives
+          merge-multiple: true
+
+      - name: Extract image binaries and runtime files from this run's archives
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          context="$RUNNER_TEMP/image"
+          mkdir -p "$context"
+          for arch in amd64 arm arm64 386 ppc64le s390x; do
+            compiled="$RUNNER_TEMP/compiled/$arch"
+            mkdir -p "$compiled"
+            tar -xzf "$RUNNER_TEMP/archives/linux_${arch}_${PACKAGE}.tar.gz" -C "$compiled" "$IMAGE"
+          done
+          if [[ "$PACKAGE" == server ]]; then
+            tar -xzf "$RUNNER_TEMP/archives/linux_amd64_server.tar.gz" -C "$context" conf/nps.conf web/views web/static
+            CONF_DIR="$RUNNER_TEMP/geodata" bash scripts/fetch_geodata.sh
+            mkdir -p "$context/geodata"
+            for file in geoip.dat geosite.dat asn.csv; do
+              cp "$RUNNER_TEMP/geodata/$file" "$context/geodata/$file.sample"
+              cp "$RUNNER_TEMP/geodata/$file.version" "$context/geodata/$file.version.sample"
+            done
+            cp scripts/entrypoint_nps.sh "$context/entrypoint.sh"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ runner.temp }}/image
+          file: ${{ github.workspace }}/Dockerfile.tag-release
+          target: ${{ matrix.image }}
+          platforms: linux/amd64,linux/arm/v7,linux/arm64,linux/386,linux/ppc64le,linux/s390x
+          push: true
+          tags: ${{ needs.version.outputs.namespace }}/${{ matrix.image }}:${{ needs.version.outputs.tag }}
+          build-contexts: compiled=${{ runner.temp }}/compiled
+          cache-from: |
+            type=registry,ref=${{ needs.version.outputs.namespace }}/${{ matrix.image }}:latest
+            type=registry,ref=${{ needs.version.outputs.namespace }}/${{ matrix.image }}:${{ needs.version.outputs.tag }}
+          cache-to: type=inline
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.version.outputs.tag }}
+
+  release:
+    needs: [version, images, build-other-archives, build-special-archives]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tag-release-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+
+      # The repository token suppresses follow-on release workflows.
+      - name: Publish release archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          shopt -s failglob
+          archives=("$RUNNER_TEMP/release/"*.tar.gz)
+          latest=()
+          if [[ "$PRERELEASE" == true ]]; then
+            latest=(--latest=false)
+          fi
+          if result=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1); then
+            gh release upload "$TAG" "${archives[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRERELEASE" "${latest[@]}"
+          elif [[ "$result" == "release not found" ]]; then
+            gh release create "$TAG" "${archives[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "$TAG" --generate-notes --prerelease="$PRERELEASE" "${latest[@]}"
+          else
+            printf '%s\n' "$result" >&2
+            exit 1
+          fi
+
+  latest:
+    needs: [version, release]
+    if: needs.version.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: tag-release-ghcr-latest
+      queue: max
+    steps:
+      - name: Check which release GitHub marks latest
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ "$TAG" == "$latest" ]]; then
+            echo "promote=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.latest.outputs.promote == 'true'
+      - uses: docker/login-action@v3
+        if: steps.latest.outputs.promote == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Promote the versioned manifests to latest
+        if: steps.latest.outputs.promote == 'true'
+        env:
+          NAMESPACE: ${{ needs.version.outputs.namespace }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          for name in nps npc; do
+            image="$NAMESPACE/$name"
+            docker buildx imagetools create --tag "$image:latest" "$image:$TAG"
+          done
