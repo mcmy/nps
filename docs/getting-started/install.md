@@ -15,13 +15,13 @@
 
 ## Docker
 
-镜像发布在 DockerHub（[nps](https://hub.docker.com/r/duan2001/nps)、[npc](https://hub.docker.com/r/duan2001/npc)）和 GHCR（[nps](https://github.com/djylb/nps/pkgs/container/nps)、[npc](https://github.com/djylb/nps/pkgs/container/npc)）。用 GHCR 时把镜像名换成 `ghcr.io/djylb/nps`、`ghcr.io/djylb/npc`。
+本仓库通过 GHCR 发布服务端 `ghcr.io/mcmy/nps-server` 和客户端 `ghcr.io/mcmy/nps-client`。示例使用正式版的 `:latest` 标签，也可以指定已发布的版本标签。
 
 服务端：
 
 ```bash
 docker run -d --restart=always --name nps --net=host \
-  -v /opt/nps:/conf -v /etc/localtime:/etc/localtime:ro duan2001/nps
+  -v /opt/nps:/conf -v /etc/localtime:/etc/localtime:ro ghcr.io/mcmy/nps-server:latest
 ```
 
 - `/conf` 保存配置、数据和实例密钥，必须挂载到宿主机。
@@ -29,10 +29,10 @@ docker run -d --restart=always --name nps --net=host \
 - 镜像自带 Geo 数据（IP 和域名归属库、ASN 库）。镜像里的 Geo 数据版本更新时，会替换 `/conf` 中的 Geo 文件，`nps.conf` 不受影响；`nps geo update` 下载的更新文件会保留。
 - 镜像不能从网页更新，升级请换新镜像。
 
-客户端：在网页“启动命令”页把“运行方式”选成 Docker，复制生成的命令。形如（网页生成的链接通常是 `type=auto`，还带路径和其他参数，以网页显示为准）：
+客户端：在网页“启动命令”页把“运行方式”选成 Docker，复制命令后使用下面的 GHCR 镜像名。保留网页生成的 `-launch` 链接及其参数。
 
 ```bash
-docker run -d --restart=always --name npc --net=host duan2001/npc \
+docker run -d --restart=always --name npc --net=host ghcr.io/mcmy/nps-client:latest \
   -launch="npc://YOUR_VKEY@203.0.113.10:8024?type=tls"
 ```
 

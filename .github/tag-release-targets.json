@@ -1,4 +1,8 @@
 {
+  "containers": [
+    {"image": "nps", "package": "server", "repository": "nps-server"},
+    {"image": "npc", "package": "client", "repository": "nps-client"}
+  ],
   "images": [
     {"group": "image-amd64", "targets": "linux/amd64"},
     {"group": "image-arm", "targets": "linux/arm"},

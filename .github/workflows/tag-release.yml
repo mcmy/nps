@@ -26,6 +26,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       prerelease: ${{ steps.version.outputs.prerelease }}
       namespace: ${{ steps.version.outputs.namespace }}
+      containers: ${{ steps.groups.outputs.containers }}
       image-groups: ${{ steps.groups.outputs.images }}
       archive-groups: ${{ steps.groups.outputs.archives }}
       go-version: ${{ steps.go.outputs.go-version }}
@@ -67,6 +68,7 @@ jobs:
       - name: Read target groups
         id: groups
         run: |
+          echo "containers=$(jq -c .containers .github/tag-release-targets.json)" >> "$GITHUB_OUTPUT"
           echo "images=$(jq -c .images .github/tag-release-targets.json)" >> "$GITHUB_OUTPUT"
           echo "archives=$(jq -c .archives .github/tag-release-targets.json)" >> "$GITHUB_OUTPUT"
 
@@ -96,8 +98,53 @@ jobs:
           path: ${{ steps.go.outputs.GOMODCACHE }}
           key: ${{ steps.modules.outputs.cache-primary-key }}
 
-  build-image-archives:
+  web-assets:
     needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/console/package-lock.json
+
+      - name: Rebuild the modern console from the lockfile
+        working-directory: web/console
+        run: |
+          rm -rf ../static/console
+          npm ci --include=dev --no-audit --no-fund
+          npm run build
+
+      - name: Check and pack the modern and legacy web assets
+        run: |
+          index=web/static/console/index.html
+          for extension in js css; do
+            asset=$(grep -oE "/static/console/assets/console-[A-Za-z0-9]+\.$extension\"" "$index")
+            test -s "web${asset%\"}"
+          done
+          test -s web/views/login/index.html
+          test -s web/views/public/layout.html
+          test -s web/static/js/inspinia.js
+          test -s web/static/page/languages.xml
+          tar -czf "$RUNNER_TEMP/web-assets.tar.gz" web/views web/static
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-web-assets
+          path: ${{ runner.temp }}/web-assets.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  build-image-archives:
+    needs: [version, web-assets]
     permissions:
       contents: read
     uses: ./.github/workflows/tag-release-archives.yml
@@ -107,7 +154,7 @@ jobs:
       modules-key: ${{ needs.version.outputs.modules-key }}
 
   build-other-archives:
-    needs: version
+    needs: [version, web-assets]
     permissions:
       contents: read
     uses: ./.github/workflows/tag-release-archives.yml
@@ -117,7 +164,7 @@ jobs:
       modules-key: ${{ needs.version.outputs.modules-key }}
 
   build-special-archives:
-    needs: version
+    needs: [version, web-assets]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -137,6 +184,18 @@ jobs:
         with:
           go-version: ${{ needs.version.outputs.go-version }}
           cache: false
+
+      - uses: actions/download-artifact@v4
+        if: matrix.bundle == 'legacy'
+        with:
+          name: release-web-assets
+          path: ${{ runner.temp }}
+
+      - name: Install the prepared web assets
+        if: matrix.bundle == 'legacy'
+        run: |
+          rm -rf web/views web/static
+          tar -xzf "$RUNNER_TEMP/web-assets.tar.gz"
 
       - name: Restore shared Go modules
         if: matrix.bundle == 'android'
@@ -182,7 +241,7 @@ jobs:
           retention-days: 7
 
   images:
-    needs: [version, build-image-archives]
+    needs: [version, build-image-archives, build-other-archives, build-special-archives]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -190,11 +249,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: nps
-            package: server
-          - image: npc
-            package: client
+        include: ${{ fromJSON(needs.version.outputs.containers) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -245,11 +300,11 @@ jobs:
           target: ${{ matrix.image }}
           platforms: linux/amd64,linux/arm/v7,linux/arm64,linux/386,linux/ppc64le,linux/s390x
           push: true
-          tags: ${{ needs.version.outputs.namespace }}/${{ matrix.image }}:${{ needs.version.outputs.tag }}
+          tags: ${{ needs.version.outputs.namespace }}/${{ matrix.repository }}:${{ needs.version.outputs.tag }}
           build-contexts: compiled=${{ runner.temp }}/compiled
           cache-from: |
-            type=registry,ref=${{ needs.version.outputs.namespace }}/${{ matrix.image }}:latest
-            type=registry,ref=${{ needs.version.outputs.namespace }}/${{ matrix.image }}:${{ needs.version.outputs.tag }}
+            type=registry,ref=${{ needs.version.outputs.namespace }}/${{ matrix.repository }}:latest
+            type=registry,ref=${{ needs.version.outputs.namespace }}/${{ matrix.repository }}:${{ needs.version.outputs.tag }}
           cache-to: type=inline
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -257,7 +312,7 @@ jobs:
             org.opencontainers.image.version=${{ needs.version.outputs.tag }}
 
   release:
-    needs: [version, images, build-other-archives, build-special-archives]
+    needs: [version, images]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -327,9 +382,11 @@ jobs:
         if: steps.latest.outputs.promote == 'true'
         env:
           NAMESPACE: ${{ needs.version.outputs.namespace }}
+          CONTAINERS: ${{ needs.version.outputs.containers }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          for name in nps npc; do
+          repositories=$(jq -er '.[].repository' <<< "$CONTAINERS")
+          while IFS= read -r name; do
             image="$NAMESPACE/$name"
             docker buildx imagetools create --tag "$image:latest" "$image:$TAG"
-          done
+          done <<< "$repositories"

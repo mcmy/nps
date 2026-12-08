@@ -73,17 +73,15 @@ For more detailed configuration options, please refer to the [Documentation](htt
 
 ### Docker Deployment
 
-**DockerHub:** [NPS](https://hub.docker.com/r/duan2001/nps) | [NPC](https://hub.docker.com/r/duan2001/npc)
-
-**GHCR:** [NPS](https://github.com/djylb/nps/pkgs/container/nps) | [NPC](https://github.com/djylb/nps/pkgs/container/npc)
+This repository publishes `ghcr.io/mcmy/nps-server` and `ghcr.io/mcmy/nps-client`. Use `:latest` for the current stable release, or specify a published version tag to pin a version or use a prerelease.
 
 > If you need to obtain the real client IP, you can use it together with [mmproxy](https://github.com/djylb/mmproxy-docker). For example: SSH.
 
 #### NPS Server
 
 ```bash
-docker pull duan2001/nps
-docker run -d --restart=always --name nps --net=host -v $(pwd)/conf:/conf -v /etc/localtime:/etc/localtime:ro duan2001/nps
+docker pull ghcr.io/mcmy/nps-server:latest
+docker run -d --restart=always --name nps --net=host -v $(pwd)/conf:/conf -v /etc/localtime:/etc/localtime:ro ghcr.io/mcmy/nps-server:latest
 ```
 
 > **Tip:** After installing NPS, edit `nps.conf` (for example: listening ports and Web admin credentials) before starting the service.
@@ -91,8 +89,8 @@ docker run -d --restart=always --name nps --net=host -v $(pwd)/conf:/conf -v /et
 #### NPC Client
 
 ```bash
-docker pull duan2001/npc
-docker run -d --restart=always --name npc --net=host duan2001/npc -launch="npc://YOUR_VKEY@203.0.113.10:8024?type=tls"
+docker pull ghcr.io/mcmy/nps-client:latest
+docker run -d --restart=always --name npc --net=host ghcr.io/mcmy/nps-client:latest -launch="npc://YOUR_VKEY@203.0.113.10:8024?type=tls"
 ```
 
 > **Tip:** Get the `-launch` command from the client page in the NPS Web UI to avoid manual input mistakes.

@@ -52,6 +52,18 @@ jobs:
           path: ${{ steps.go.outputs.GOCACHE }}
           key: tag-release-build-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ matrix.group }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/build_release_assets.sh', '.github/tag-release-targets.json') }}
 
+      - uses: actions/download-artifact@v4
+        if: matrix.group != 'sdk'
+        with:
+          name: release-web-assets
+          path: ${{ runner.temp }}
+
+      - name: Install the prepared web assets
+        if: matrix.group != 'sdk'
+        run: |
+          rm -rf web/views web/static
+          tar -xzf "$RUNNER_TEMP/web-assets.tar.gz"
+
       - name: Build archives
         env:
           TARGETS: ${{ matrix.targets }}

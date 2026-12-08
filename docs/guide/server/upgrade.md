@@ -32,9 +32,9 @@
 - **Docker 换镜像**：数据都在挂载的目录里，换镜像不丢配置。
 
   ```bash
-  docker pull duan2001/nps
+  docker pull ghcr.io/mcmy/nps-server:latest
   docker rm -f nps
-  docker run -d --restart=always --name nps --net=host -v <local_conf_dir>:/conf -v /etc/localtime:/etc/localtime:ro duan2001/nps
+  docker run -d --restart=always --name nps --net=host -v <local_conf_dir>:/conf -v /etc/localtime:/etc/localtime:ro ghcr.io/mcmy/nps-server:latest
   ```
 
   容器启动时，镜像自带的 Geo 数据比挂载目录里的新才会覆盖；已有的 `nps.conf` 不会被改动。官方镜像默认禁止网页更新，所以 Docker 部署只能这样升级。

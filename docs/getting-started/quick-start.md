@@ -15,7 +15,7 @@
 
 ```bash
 docker run -d --restart=always --name nps --net=host \
-  -v /opt/nps:/conf -v /etc/localtime:/etc/localtime:ro duan2001/nps
+  -v /opt/nps:/conf -v /etc/localtime:/etc/localtime:ro ghcr.io/mcmy/nps-server:latest
 ```
 
 第一次启动时，容器把默认配置复制到 `/opt/nps/nps.conf` 后退出一次，`--restart=always` 会让它立刻按这份配置重新启动。
