@@ -13,6 +13,10 @@ import (
 
 const passkeySessionMode = "passkey"
 
+func (identity *SessionIdentity) IsPasskeyLogin() bool {
+	return identity.Attributes["login_mode"] == passkeySessionMode
+}
+
 // PasskeyBinding reads the current credentials for an authenticated scope.
 // An API principal or an automatic administrator has no enrollment account.
 func PasskeyBinding(cfg *servercfg.Snapshot, repo Repository, key []byte, identity *SessionIdentity) (file.PasskeyBinding, error) {
@@ -25,7 +29,7 @@ func PasskeyBinding(cfg *servercfg.Snapshot, repo Repository, key []byte, identi
 		ClientIDs: slices.Clone(identity.ClientIDs),
 		LoginMode: identity.Attributes["login_mode"],
 	}
-	if binding.LoginMode == passkeySessionMode {
+	if identity.IsPasskeyLogin() {
 		binding.LoginMode = identity.Attributes["passkey_account_mode"]
 	}
 	slices.Sort(binding.ClientIDs)
@@ -81,14 +85,18 @@ func passkeyFingerprint(cfg *servercfg.Snapshot, repo Repository, key []byte, bi
 	_ = encode.Encode([]string{"client", binding.Username, binding.LoginMode})
 	for _, id := range binding.ClientIDs {
 		client, err := repo.GetClient(id)
-		if err != nil || id <= 0 || !client.Status || client.NoDisplay || client.NoStore || client.VerifyKey == "" {
+		if err != nil || id <= 0 {
 			return nil, ErrInvalidCredentials
 		}
-		if client.WebUserName != binding.Username && !(binding.LoginMode == "verify_key" && client.WebUserName == "" && client.WebPassword == "") {
+		client.RLock()
+		valid := client.Status && !client.NoDisplay && !client.NoStore && client.VerifyKey != ""
+		account := []string{client.VerifyKey, client.WebUserName, client.WebPassword, client.WebTotpSecret, client.CreateTime}
+		client.RUnlock()
+		if !valid || account[1] != binding.Username && !(binding.LoginMode == "verify_key" && account[1] == "" && account[2] == "") {
 			return nil, ErrInvalidCredentials
 		}
 		_ = encode.Encode(id)
-		_ = encode.Encode([]string{client.VerifyKey, client.WebUserName, client.WebPassword, client.WebTotpSecret, client.CreateTime})
+		_ = encode.Encode(account)
 	}
 	return mac.Sum(nil), nil
 }

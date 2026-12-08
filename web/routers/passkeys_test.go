@@ -210,9 +210,67 @@ func TestPasskeyHTTP(t *testing.T) {
 		t.Fatal(session)
 	}
 	call(http.MethodGet, prefix+"/api/v1/global/export", origin, cookies, nil, http.StatusForbidden)
-	post("delete", cookies, map[string]any{"id": enc(credentialID)}, http.StatusOK)
+	// A client can retain a normal password session even as a passkey session
+	// loses its binding after one of the clients in the enrolled scope changes.
+	admin := passwordLogin("admin", "secret")
+	changeStatus := func(status bool) {
+		t.Helper()
+		response := call(http.MethodPost, prefix+"/api/v1/client/changestatus", origin, admin, map[string]any{"id": 7, "status": status}, http.StatusOK)
+		if passkeyJSON(t, response)["status"] != float64(1) {
+			t.Fatal(response.Body)
+		}
+	}
+	clientSession := func(cookies []*http.Cookie) map[string]any {
+		t.Helper()
+		return passkeyJSON(t, call(http.MethodGet, prefix+"/api/v1/auth/bootstrap", origin, cookies, nil, http.StatusOK))["session"].(map[string]any)
+	}
+	changeStatus(false)
+	call(http.MethodPost, prefix+"/api/v1/client/getclient", origin, cookies, map[string]any{"id": 7}, http.StatusUnauthorized)
+	if clientSession(cookies)["authenticated"] != false || clientSession(current)["authenticated"] != true {
+		t.Fatal("a disabled client must revoke the passkey session and preserve password session behavior")
+	}
+	changeStatus(true)
+	pending = post("login/begin", nil, struct{}{}, http.StatusOK)
+	login = post("login/finish", pending.Result().Cookies(), assertion(pending, origin, rp[:], 5, 2), http.StatusOK)
+	removed := post("delete", login.Result().Cookies(), map[string]any{"id": enc(credentialID)}, http.StatusOK)
+	if passkeyJSON(t, removed)["relogin"] != true || clientSession(removed.Result().Cookies())["authenticated"] != false {
+		t.Fatal("removing the active credential did not end the session")
+	}
+	if clientSession(current)["authenticated"] != true {
+		t.Fatal("removing a passkey revoked the password session")
+	}
+	pending = post("login/begin", nil, struct{}{}, http.StatusOK)
+	post("login/finish", pending.Result().Cookies(), assertion(pending, origin, rp[:], 5, 3), http.StatusUnauthorized)
+
+	// The administrator uses the same lifecycle. A configuration reload
+	// changes the account fingerprint while the instance key and cookie remain.
+	reg = post("register/begin", admin, struct{}{}, http.StatusOK)
+	options = passkeyJSON(t, reg)["options"].(map[string]any)["publicKey"].(map[string]any)
+	clientHandle = options["user"].(map[string]any)["id"].(string)
+	creation = credential(map[string]any{
+		"attestationObject": enc(attestation), "clientDataJSON": enc(clientData("create", options["challenge"], origin)),
+	})
+	post("register/finish", reg.Result().Cookies(), creation, http.StatusOK)
+	pending = post("login/begin", nil, struct{}{}, http.StatusOK)
+	login = post("login/finish", pending.Result().Cookies(), assertion(pending, origin, rp[:], 5, 1), http.StatusOK)
+	adminKey := login.Result().Cookies()
+	call(http.MethodGet, prefix+"/api/v1/global/export", origin, adminKey, nil, http.StatusOK)
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, bytes.Replace(config, []byte("web_password=secret"), []byte("web_password=rotated"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := servercfg.Load(configPath); err != nil {
+		t.Fatal(err)
+	}
+	handler = mustInit(t, db)
+	call(http.MethodGet, prefix+"/api/v1/global/export", origin, adminKey, nil, http.StatusUnauthorized)
+	call(http.MethodGet, prefix+"/api/v1/global/export", origin, admin, nil, http.StatusOK)
 	pending = post("login/begin", nil, struct{}{}, http.StatusOK)
 	post("login/finish", pending.Result().Cookies(), assertion(pending, origin, rp[:], 5, 2), http.StatusUnauthorized)
+	call(http.MethodGet, prefix+"/api/v1/global/export", origin, passwordLogin("admin", "rotated"), nil, http.StatusOK)
 }
 
 func passkeyJSON(t *testing.T, w *httptest.ResponseRecorder) map[string]any {

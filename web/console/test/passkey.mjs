@@ -68,7 +68,9 @@ export async function verifyPasskeys(browser, panel, switchMode) {
   await page.locator('a[href$="/security/passkeys"]').click();
   await page.locator('#passkeyList li').filter({ hasText: 'modern-admin' }).waitFor();
   await page.locator('[aria-label="Remove passkey modern-admin"]').click();
-  await page.locator('#passkeyList li').filter({ hasText: 'modern-admin' }).waitFor({ state: 'detached' });
+  await page.waitForURL('**/login/index');
+  assert.equal((await session()).authenticated, false);
+  assert.equal((await page.request.get(panel + '/api/v1/global/export')).status(), 401);
   await cdp.send('WebAuthn.clearCredentials', { authenticatorId });
   await page.goto(panel + '/login/out');
   assert.equal((await session()).authenticated, false);
@@ -103,6 +105,12 @@ export async function verifyPasskeys(browser, panel, switchMode) {
   assert.equal((await page.request.get(panel + '/api/v1/global/export')).status(), 403);
   await page.getByRole('button', { name: '安全密钥', exact: true }).click();
   await page.getByText('legacy-user', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '移除密钥 legacy-user' }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+  await page.locator('#auth-username').waitFor();
+  assert.equal((await session()).authenticated, false);
+  await modernPassword(user, 'fixture-password');
+  assert.deepEqual((await session()).client_ids, client.client_ids);
   assert.deepEqual(violations, []);
   await page.context().close();
   console.log('passed: modern admin enrollment → classic login; classic client enrollment → modern login, same client scope and forbidden admin API');

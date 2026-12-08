@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 const (
 	passkeyChallengeKey = "passkey_flow"
 	passkeyAccountKey   = "passkey_account"
+	passkeyCredential   = "passkey_credential"
 	passkeyTimeout      = 5 * time.Minute
 	maxPasskeyFlows     = 4096
 	maxAccountPasskeys  = 32
@@ -181,6 +183,50 @@ func resolvePasskeyOrigin(r *http.Request, configured string) (origin, rpID stri
 }
 
 func encodePasskeyID(id []byte) string { return base64.RawURLEncoding.EncodeToString(id) }
+
+func passkeyCredentialToken(origin string, id []byte) string {
+	hash := sha256.New()
+	hash.Write([]byte(origin))
+	hash.Write([]byte{0})
+	hash.Write(id)
+	return encodePasskeyID(hash.Sum(nil))
+}
+
+// RevokeStalePasskeySession checks the credential and its current account before
+// the router derives an actor. Password and automatic sessions use their
+// existing lifecycle. A revoked session is anonymous for the current request.
+func (a *App) RevokeStalePasskeySession(c Context) bool {
+	if c.SessionValue("auth") != true {
+		return false
+	}
+	cfg := a.currentConfig()
+	identity := currentSessionIdentityWithResolverAndFallback(c, a.Services.Permissions, cfg.Web.Username)
+	if identity == nil || !identity.IsPasskeyLogin() {
+		return false
+	}
+	p := a.Passkeys
+	token := identity.Attributes[passkeyCredential]
+	if p != nil && token != "" {
+		binding, err := webservice.PasskeyBinding(cfg, a.Services.Repository, p.key, identity)
+		if err == nil && sessionString(c, passkeyAccountKey) == encodePasskeyID(binding.Fingerprint) {
+			err = p.store.WithPasskeys(func(records []file.PasskeyRecord) ([]file.PasskeyRecord, error) {
+				for _, record := range records {
+					if (cfg.Web.PasskeyOrigin == "" || record.Origin == cfg.Web.PasskeyOrigin) &&
+						bytes.Equal(record.Binding.Fingerprint, binding.Fingerprint) &&
+						passkeyCredentialToken(record.Origin, record.Credential.ID) == token {
+						return nil, nil
+					}
+				}
+				return nil, errPasskeyNotFound
+			})
+			if err == nil {
+				return false
+			}
+		}
+	}
+	a.clearLoginSession(c)
+	return true
+}
 
 func passkeyError(c Context, code int, msg string) {
 	c.RespondJSON(code, StatusMessageResponse{Msg: msg})
@@ -360,6 +406,7 @@ func (a *App) loginPasskey(c Context, web *webauthn.WebAuthn, flow passkeyFlow, 
 			return nil, errPasskeyVerification
 		}
 		fingerprint = record.Binding.Fingerprint
+		identity.Attributes[passkeyCredential] = passkeyCredentialToken(record.Origin, record.Credential.ID)
 		records[index].Credential = *credential
 		return records, nil
 	})
@@ -408,7 +455,8 @@ func (a *App) managePasskeys(c Context, action, origin string, binding file.Pass
 		passkeyStoreError(c, err)
 		return
 	}
-	c.RespondJSON(http.StatusOK, map[string]any{"status": 1, "items": items})
+	relogin := action == "delete" && a.RevokeStalePasskeySession(c)
+	c.RespondJSON(http.StatusOK, map[string]any{"status": 1, "items": items, "relogin": relogin})
 }
 
 func (a *App) pinPasskeyAccount(c Context, identity *webservice.SessionIdentity) {

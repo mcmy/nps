@@ -1,6 +1,6 @@
 interface PasskeyItem { id: string; name: string; created_at: string }
 interface PasskeyModule {
-  passkeyRequest(base: string, action: string, fields?: { id: string }): Promise<{ items: PasskeyItem[] }>;
+  passkeyRequest(base: string, action: string, fields?: { id: string }): Promise<{ items: PasskeyItem[]; relogin?: boolean }>;
   usePasskey(base: string, registering: boolean, name?: string): Promise<void>;
 }
 

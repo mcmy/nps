@@ -34,7 +34,11 @@
                 remove.disabled = true;
                 status.textContent = "";
                 try {
-                    await passkeyRequest(base, "delete", { id: item.id });
+                    const result = await passkeyRequest(base, "delete", { id: item.id });
+                    if (result.relogin) {
+                        location.assign(base + "/login/index");
+                        return;
+                    }
                     await load();
                 } catch (error) {
                     status.textContent = error.message;

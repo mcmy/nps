@@ -42,6 +42,16 @@ export default function SecurityKeys({ base, notify }: { base: string; notify: (
       <header className="security-list-head"><div><h2 id="keys-title">{t('已绑定的密钥')}<span className="security-count">{items.length}</span></h2><p>{t('管理当前账号在此站点使用的安全密钥。')}</p></div><button type="button" className="btn" disabled={loading || busy || !available} onClick={() => void load()}><RefreshCw className={loading ? 'security-spinner' : ''} />{t('刷新')}</button></header>
       {loading ? <div className="security-empty" role="status"><LoaderCircle className="security-spinner" /><p>{t('正在加载安全密钥…')}</p></div> : items.length ? <ul className="security-key-list">{items.map(key => <li className="security-key-row" key={key.id}><span className="security-key-icon"><KeyRound size={21} /></span><div className="security-key-info"><strong>{key.name}</strong><span>{t('绑定时间')} · {new Date(key.created_at).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}</span></div><button type="button" className="btn danger security-remove" disabled={busy} aria-label={`${t('移除密钥')} ${key.name}`} onClick={() => setRemoving(key)}><Trash2 />{t('移除密钥')}</button></li>)}</ul> : <div className="security-empty"><span className="security-empty-icon"><KeyRound size={28} /></span><h3>{t('尚未绑定安全密钥')}</h3><p>{t('添加第一个安全密钥，下次登录更便捷。')}</p></div>}
     </section>
-    {removing && <ConfirmDialog title={t('移除密钥')} message={`${removing.name}：${t('移除后，此密钥将无法登录当前账号。')}`} danger busy={busy} onCancel={() => setRemoving(null)} onConfirm={async () => { setBusy(true); try { await (await passkeyModule(base)).passkeyRequest(base, 'delete', { id: removing.id }); setRemoving(null); notify(t('安全密钥已移除')); await load(); } catch (error) { notify(t(keyError(error)), 'error'); } finally { setBusy(false); } }} />}
+    {removing && <ConfirmDialog title={t('移除密钥')} message={`${removing.name}：${t('移除后，此密钥及其登录会话会失效。')}`} danger busy={busy} onCancel={() => setRemoving(null)} onConfirm={async () => {
+      setBusy(true);
+      try {
+        const result = await (await passkeyModule(base)).passkeyRequest(base, 'delete', { id: removing.id });
+        if (result.relogin) { location.assign(base + '/'); return; }
+        setRemoving(null);
+        notify(t('安全密钥已移除'));
+        await load();
+      } catch (error) { notify(t(keyError(error)), 'error'); }
+      finally { setBusy(false); }
+    }} />}
   </div>;
 }

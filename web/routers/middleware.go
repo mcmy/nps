@@ -76,7 +76,9 @@ func apiInputMiddleware() gin.HandlerFunc {
 func requestContextMiddleware(state *State) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		attachRequestMetadata(c, state.App)
-		ensureAutoAdminSession(c, state)
+		if !state.App.RevokeStalePasskeySession(newAPIContext(c)) {
+			ensureAutoAdminSession(c, state)
+		}
 		setActor(c, actorFromSession(c, state.PermissionResolver(), state.AdminUsername()))
 		c.Next()
 	}
