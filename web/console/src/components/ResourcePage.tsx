@@ -138,6 +138,8 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const mutable = (item: AnyRecord) => !item.read_only && !item.no_store && resourceID(item) > 0 &&
     (spec.resource !== 'tunnels' || item.mode !== 'service' && !item.generated);
   const localClient = (item: AnyRecord) => spec.resource === 'clients' && discovery.session.is_admin && resourceID(item) < 0 && !item.read_only;
+  const canChangeStatus = (item: AnyRecord) => has('status') &&
+    (mutable(item) || localClient(item) && resourceID(item) === -1 && !item.no_store);
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const orderRoutes = spec.resource === 'hosts' && has('move') && !search && !hostOnline && !hostEnabled && !clientFilter;
 
@@ -383,7 +385,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           <Activity />{pingResults[resourceID(item)] || ''}</button>}
         {(mutable(item) || localClient(item)) && has('clear') && <button className="icon-btn" title={t('重置流量')} aria-label={t('重置流量')} onClick={() => ask(item, 'clear')}><RotateCcw /></button>}
         {mutable(item) && has('start') && has('stop') && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停止' : '启动')} aria-label={t(isEnabled(item, spec.resource) ? '停止' : '启动')} onClick={() => ask(item, isEnabled(item, spec.resource) ? 'stop' : 'start')}>{isEnabled(item, spec.resource) ? <Square /> : <Play />}</button>}
-        {mutable(item) && has('status') && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
+        {canChangeStatus(item) && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
         {mutable(item) && has('delete') && <button className="icon-btn" title={t('删除')} aria-label={t('删除')} onClick={() => ask(item, 'delete')}><Trash2 /></button>}
         {!has('update') && !has('delete') && <MoreHorizontal />}
       </div></td></tr>;

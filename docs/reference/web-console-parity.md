@@ -15,6 +15,7 @@
 | 仪表盘的流量整形状态、重载、更新服务端 | 「运行概览」操作栏提供手动检查和已知新版本更新。调用 `index/reloadshaping`、`index/updateserver`，服务端重启时轮询 `index/stats`，发现新版本后重载页面 | 管理员和相应服务端配置条件。浏览器拦截更新接口验证手动检查、重启期间连接失败和返回新版本三条路径。实际更新、下载和重启未执行 |
 | 客户端列表，搜索、排序、分页、列显隐、实时状态、查看详情、运行连接、跨到隧道和域名、Ping | 「客户端」列表和详情可直接复制验证密钥和地址，按客户端进入隧道和域名。逐行 Ping 和管理员「测试可见客户端」只发给在线正常客户端，逐行显示独立结果。管理端有「服务端转发流量」 | 用户只见作用域内客户端。浏览器检查创建、列表和编辑。未连接真实 NPC，因此在线延迟、强制下线及升级未实测 |
 | 客户端新增、编辑、删除、启停、断开、升级、清流量和各类配额 | 「客户端」工具栏、行操作和详情，保留管理员的启停、删除、全部清流量和批选。普通用户保留自身编辑、快捷跳转和查看 | 新增默认开启配置连接和加密。流量整形字段受配置条件控制。三类编辑器使用服务端本地时间，未改到期时间时保存原瞬间及其精度。真实浏览器使用与服务端不同的时区，核对每类资源的保存回读，并改变及清空客户端的时限 |
+| 本地代理客户端（ID `-1`） | 管理员可从 Local Proxy 行单项启用或停用，也可编辑和清流量。该行不参与批选，删除、强制下线及升级仍受保护 | 隔离实例启用 `allow_local_proxy`，浏览器通过新版按钮依次停用和启用，详情 API 回读 `Status=false`、`Status=true`。普通用户不显示该行，直接提交启停请求返回 403 |
 | 客户端连接命令、Secret 隧道访客命令、二维码和 TOTP 二维码 | 列表「连接命令」的原生编辑器支持传输条件、HTTP 版本和载体的有序选择、双向约束、路径和本地访问排序、代理账号、直连/中继、命令复制和保存。二维码调用 `client/qr` | 双界面生成默认及自定义 Docker 命令并跨版读取保存值。NPS 默认 `ghcr.io/mcmy/nps-server`，NPC 默认 `ghcr.io/mcmy/nps-client`。浏览器检查 HTTP 版本顺序、载体的方向约束、SOCKS5 账号，以及 Clipboard API 缺失时复制验证密钥。未拉取镜像、执行生成命令或扫描设备二维码 |
 | TCP、UDP、混合代理、旧 HTTP/SOCKS5 代理、Secret/P2P、HTTP 代理入口、虚拟服务及按客户端查看 | 「隧道」模式、客户端过滤、列表和详情，调用 `index/gettunnel` 和 `index/getonetunnel` | 管理员默认显示 TCP，指定客户端后可查询该客户端全部模式。只读虚拟服务走现有运行时列表。浏览器创建 TCP 隧道并验证列表 |
 | 隧道新增、编辑、另存，端口范围、模式字段、启停、批处理、清流量和各类限制 | 「隧道」列表、表单、详情。压缩支持继承、snappy、zstd、关闭，支持复制入口地址、服务目标和 Secret 密钥。批处理按状态跳过已完成及受保护行，单项失败后继续并报告计数、失败 ID 和错误 | 浏览器真实回读 TCP 压缩，逐项拦截批处理验证跳过运行中的隧道和只读服务、启动失败后继续、停止时跳过已停止的隧道。UDP、Secret 和混合代理的数据面待验证 |
@@ -33,6 +34,7 @@ npm run build --prefix web/console
 npm run test:fields --prefix web/console
 go build -p 1 -o /tmp/nps-console-test ./cmd/nps
 CHROME_PATH=/path/to/chrome npm run test:browser --prefix web/console -- /tmp/nps-console-test
+CHROME_PATH=/path/to/chrome npm run test:browser --prefix web/console -- /tmp/nps-console-test --local-proxy
 go test -p 1 ./... -count=1 -timeout 400s
 go test -p 1 ./web/... ./lib/file -race -count=1 -timeout 500s
 GOOS=windows go vet ./...

@@ -11,9 +11,11 @@ import { chromium } from 'playwright-core';
 import { verifyPasskeys } from './passkey.mjs';
 import { verifyLegacy, verifyWorkspace } from './workspace.mjs';
 import { verifyModernReview } from './review.mjs';
+import { verifyLocalProxy } from './local-proxy.mjs';
 
 const binary = process.argv[2];
-if (!binary) throw new Error('Usage: npm run test:browser -- /path/to/nps');
+const localProxyOnly = process.argv[3] === '--local-proxy';
+if (!binary) throw new Error('Usage: npm run test:browser -- /path/to/nps [--local-proxy]');
 
 async function freePort() {
   const listener = createServer();
@@ -37,6 +39,7 @@ const settings = (mode, password = 'console-fixture') => [
   'web_ip=127.0.0.1', 'web_port=' + webPort, 'web_base_url=/manage',
   'web_username=admin', 'web_password=' + password,
   'allow_user_login=true', 'allow_user_register=true', 'allow_user_vkey_login=true',
+  'allow_local_proxy=true', 'public_vkey=console-fixture-public', 'visitor_vkey=console-fixture-visitor',
   'open_captcha=false', 'force_pow=true', 'pow_bits=4', 'bridge_ip=127.0.0.1', 'bridge_port=' + bridgePort,
   'http_proxy_port=0', 'https_proxy_port=0', 'http_proxy_access_port=18080', 'login_ban_time=0', 'allow_time_limit=true',
   'ip_register_ip=127.0.0.1', 'ip_register_port=' + registrationPort,
@@ -68,13 +71,7 @@ async function start(mode) {
   }
 }
 
-let browser;
-let stop;
-try {
-  await mkdir(join(fixture, 'conf'));
-  await symlink(fileURLToPath(new URL('../../', import.meta.url)), join(fixture, 'web'), 'dir');
-  stop = await start('modern');
-  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+async function verifyConsoles(browser, switchMode) {
   const visitor = await browser.newPage();
   await visitor.goto(registration + '/');
   await visitor.locator('input[name=key]').waitFor();
@@ -82,11 +79,6 @@ try {
   await visitor.context().close();
   const resources = await verifyWorkspace(browser, panel);
   await verifyModernReview(browser, panel);
-  const switchMode = async mode => {
-    await stop();
-    stop = undefined;
-    stop = await start(mode);
-  };
   await verifyPasskeys(browser, panel, switchMode, async (request, password) => {
     await writeFile(config, settings('modern', password), { mode: 0o600 });
     const response = await request.post(panel + '/api/v1/global/reload');
@@ -101,6 +93,21 @@ try {
   await verifyLegacy(browser, panel, resources);
   const standalone = await fetch(registration + '/');
   assert.match(await standalone.text(), /static\/js\/language\.js/);
+}
+
+let browser;
+let stop;
+try {
+  await mkdir(join(fixture, 'conf'));
+  await symlink(fileURLToPath(new URL('../../', import.meta.url)), join(fixture, 'web'), 'dir');
+  stop = await start('modern');
+  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+  await verifyLocalProxy(browser, panel);
+  if (!localProxyOnly) await verifyConsoles(browser, async mode => {
+    await stop();
+    stop = undefined;
+    stop = await start(mode);
+  });
 } finally {
   await browser?.close();
   await stop?.();
