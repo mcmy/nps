@@ -1,4 +1,5 @@
 import type { AnyRecord, Discovery } from './types';
+import { creatableTunnelModes } from './resources.ts';
 
 export type Resource = 'clients' | 'tunnels' | 'hosts';
 export type Field = {
@@ -8,7 +9,10 @@ export type Field = {
 };
 
 const yesNo = ['0', '1'];
+const listenerModes = creatableTunnelModes.map(mode => mode.value).filter(mode => mode !== 'secret');
+const proxyModes = ['mixProxy', 'httpProxy', 'socks5'];
 const chains = ['', 'affinity', 'session_affinity', 'spread_eta', 'spread_round_robin', 'spread_rate_weighted'];
+const schedulerLabels = { '': '默认', affinity: '目标亲和', session_affinity: '会话亲和', spread_eta: '最短预计完成时间', spread_round_robin: '轮询', spread_rate_weighted: '按速率加权' };
 const acl: Field[] = [
   { key: 'iplistpriority', label: '名单优先级', options: yesNo, path: 'IpListPriority' },
   { key: 'blackiplist', label: 'IP 黑名单', area: true, path: 'BlackIpList' },
@@ -23,7 +27,7 @@ const limits: Field[] = [
 ];
 const health: Field[] = [
   { key: 'health_check', label: '健康检查', options: yesNo, path: 'HealthConfig.Enabled' },
-  { key: 'health_check_type', label: '检查协议', options: ['tcp', 'http'], path: 'HealthConfig.Type' },
+  { key: 'health_check_type', label: '检查协议', options: ['tcp', 'http', 'https'], path: 'HealthConfig.Type' },
   { key: 'health_check_path', label: '检查路径', path: 'HealthConfig.Path', default: '/' },
   { key: 'health_check_interval', label: '检查间隔（秒）', numeric: true, path: 'HealthConfig.Interval', default: '10' },
   { key: 'health_check_timeout', label: '检查超时（秒）', numeric: true, path: 'HealthConfig.Timeout', default: '3' },
@@ -32,8 +36,8 @@ const health: Field[] = [
 const grouped = (group: string, fields: Field[]) => fields.map(field => ({ ...field, group }));
 
 const client: Field[] = [
-  { key: 'vkey', label: '验证密钥', path: 'VerifyKey', admin: true },
   { key: 'remark', label: '备注', path: 'Remark' },
+  { key: 'vkey', label: '验证密钥', path: 'VerifyKey', admin: true },
   { key: 'compress', label: '压缩', options: ['0', 'snappy', 'zstd'] },
   { key: 'crypt', label: '加密', options: yesNo, path: 'Cnf.Crypt', default: '1' },
   { key: 'shaping', label: '流量整形', options: yesNo, path: 'Cnf.Shaping', feature: 'shaping_enabled' },
@@ -62,7 +66,7 @@ const common: Field[] = [
   { key: 'target', label: '目标地址', path: 'Target.TargetStr', area: true },
   ...grouped('网络', [
     { key: 'proxy_protocol', label: 'Proxy Protocol', path: 'Target.ProxyProtocol', options: ['0', '1', '2'] },
-    { key: 'local_proxy', label: '由服务端连接目标', path: 'Target.LocalProxy', options: yesNo, feature: 'allow_local_proxy' },
+    { key: 'local_proxy', label: '目标连接来源', path: 'Target.LocalProxy', options: yesNo, feature: 'allow_local_proxy' },
     { key: 'compress', label: '压缩', options: ['', 'snappy', 'zstd', 'off'], path: 'Compress' },
   ]),
   ...grouped('配额', [
@@ -75,18 +79,19 @@ const common: Field[] = [
 ];
 
 const tunnel: Field[] = [
-  { key: 'type', label: '模式', options: ['tcp', 'udp', 'mixProxy', 'secret'], path: 'Mode', default: 'tcp' },
-  { key: 'port', label: '服务端口', path: 'Ports', modes: ['tcp', 'udp', 'mixProxy', 'httpProxy', 'socks5', 'hostServer'] },
-  { key: 'server_ip', label: '监听地址', path: 'ServerIp', feature: 'allow_multi_ip', modes: ['tcp', 'udp', 'mixProxy', 'httpProxy', 'socks5', 'hostServer'] },
-  { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret', 'p2p'] },
-  { key: 'password', label: '识别密钥', path: 'Password', modes: ['secret', 'p2p'] },
-  { key: 'no_relay', label: '禁止中继', path: 'NoRelay', options: yesNo, modes: ['secret', 'p2p'] },
+  { key: 'remark', label: '备注', path: 'Remark' },
+  { key: 'type', label: '模式', options: creatableTunnelModes.map(mode => mode.value), path: 'Mode', default: 'tcp' },
+  { key: 'port', label: '服务端口', path: 'Ports', modes: listenerModes },
+  { key: 'server_ip', label: '监听地址', path: 'ServerIp', feature: 'allow_multi_ip', modes: listenerModes },
+  { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret'] },
+  { key: 'password', label: '识别密钥', path: 'Password', modes: ['secret'] },
+  { key: 'no_relay', label: '中继策略', path: 'NoRelay', options: yesNo, modes: ['secret'] },
   { key: 'enable_http', label: '启用 HTTP 代理', path: 'HttpProxy', options: yesNo, default: '1', modes: ['mixProxy'] },
   { key: 'enable_socks5', label: '启用 SOCKS5', path: 'Socks5Proxy', options: yesNo, default: '1', modes: ['mixProxy'] },
-  { key: 'dest_acl_mode', label: '目标访问控制', path: 'DestAclMode', options: ['0', '1', '2'], modes: ['mixProxy', 'secret'] },
-  { key: 'dest_acl_rules', label: '目标访问规则', path: 'DestAclRules', area: true, modes: ['mixProxy', 'secret'] },
-  { key: 'proxy_protocol_each', label: '逐个 UDP 包添加 Proxy Protocol', path: 'Target.ProxyProtocolEach', options: yesNo, modes: ['udp'] },
-  ...common,
+  { key: 'dest_acl_mode', label: '目标访问控制', path: 'DestAclMode', options: ['0', '1', '2'], modes: [...proxyModes, 'secret'] },
+  { key: 'dest_acl_rules', label: '目标访问规则', path: 'DestAclRules', area: true, modes: [...proxyModes, 'secret'] },
+  { key: 'proxy_protocol_each', label: 'UDP 包的 Proxy Protocol 标头', path: 'Target.ProxyProtocolEach', options: yesNo, modes: ['udp'], group: '网络' },
+  ...common.filter(field => field.key !== 'remark'),
 ];
 
 const host: Field[] = [
@@ -119,6 +124,30 @@ const host: Field[] = [
 
 export const resourceFields = { clients: client, tunnels: tunnel, hosts: host };
 
+export function fieldOptionLabel(field: Field, option: string) {
+  if (field.key === 'type') return creatableTunnelModes.find(mode => mode.value === option)?.label ?? option;
+  const labels = optionLabels[field.key];
+  if (labels) return labels[option] ?? option;
+  if (field.options === yesNo) return option === '1' ? '启用' : option === '0' ? '禁用' : option;
+  return option || '默认';
+}
+
+const optionLabels: Record<string, Record<string, string>> = {
+  iplistpriority: { '0': '黑名单优先', '1': '白名单优先' },
+  proxy_protocol: { '0': '禁用', '1': 'PROXY Protocol v1', '2': 'PROXY Protocol v2' },
+  proxy_protocol_each: { '0': '仅第一个数据包', '1': '每个数据包' },
+  dest_acl_mode: { '0': '禁用', '1': '白名单', '2': '黑名单' },
+  no_relay: { '0': '允许中继', '1': '仅允许直连' },
+  local_proxy: { '0': '由客户端连接', '1': '由服务端连接' },
+  flow_reset: { '0': '保留计数', '1': '保存时重置' },
+  compress: { '': '继承客户端设置', '0': '禁用', off: '禁用', snappy: 'Snappy', zstd: 'Zstandard' },
+  target_type: { all: 'TCP / UDP', tcp: 'TCP', udp: 'UDP' },
+  scheme: { all: 'HTTP / HTTPS', http: 'HTTP', https: 'HTTPS' },
+  health_check_type: { tcp: 'TCP', http: 'HTTP', https: 'HTTPS' },
+  scheduler_up: schedulerLabels,
+  scheduler_down: schedulerLabels,
+};
+
 const entityValues: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&#34;': '"', '&#39;': "'" };
 const storedEscaped = new Set(['remark', 'target', 'server_ip', 'password', 'host', 'header', 'resp_header', 'hostchange', 'redirect_url', 'cert_file', 'key_file']);
 
@@ -141,16 +170,17 @@ export function visibleField(field: Field, discovery: Discovery, editing: boolea
   if (field.edit && !editing || field.admin && !discovery.session.is_admin) return false;
   if (field.modes && !field.modes.includes(mode)) return false;
   if (mode) {
-    if (field.key === 'target' || field.key === 'proxy_protocol') return ['tcp', 'udp', 'hostServer'].includes(mode);
-    if (field.key === 'auth') return ['mixProxy', 'httpProxy', 'socks5'].includes(mode);
+    if (field.key === 'target') return ['tcp', 'udp', 'secret'].includes(mode);
+    if (field.key === 'proxy_protocol') return ['tcp', 'udp', 'tcpTrans'].includes(mode);
+    if (field.key === 'auth') return proxyModes.includes(mode);
     if (field.key === 'proxy_protocol_each' && values.proxy_protocol === '0') return false;
     if (field.key === 'dest_acl_rules' && values.dest_acl_mode === '0') return false;
-    if (acl.some(option => option.key === field.key) && ['secret', 'p2p'].includes(mode)) return false;
+    if (acl.some(option => option.key === field.key) && mode === 'secret') return false;
     if (field.key.startsWith('health_check') && mode !== 'tcp') return false;
   }
   if (field.key.startsWith('health_check_') && values.health_check !== '1') return false;
   if (field.key === 'health_check_path' && values.health_check_type === 'tcp') return false;
-  if (field.key === 'local_proxy' && ['mixProxy', 'httpProxy', 'socks5'].includes(mode)) return false;
+  if (field.key === 'local_proxy' && proxyModes.includes(mode)) return false;
   if (field.key === 'local_proxy') return !!discovery.features.allow_local_proxy && (discovery.session.is_admin || !!discovery.features.allow_user_local);
   if (field.key === 'web_username' && !discovery.features.allow_user_login) return false;
   return !field.feature || !!discovery.features[field.feature] || field.key === 'web_username' && discovery.session.is_admin;

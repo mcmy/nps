@@ -5,16 +5,35 @@ export interface ResourceSpec {
   columns: Array<{ key: string; label: string; kind?: string }>;
 }
 
-export const tunnelModeOptions = [
+export const creatableTunnelModes = [
   { value: 'tcp', label: 'TCP 端口转发' },
   { value: 'udp', label: 'UDP 端口转发' },
   { value: 'mixProxy', label: '混合代理（HTTP / Socks5）' },
   { value: 'secret', label: 'Secret 隧道' },
-  { value: 'httpProxy', label: 'HTTP' },
+  { value: 'httpProxy', label: 'HTTP 代理' },
   { value: 'socks5', label: 'Socks5' },
-  { value: 'hostServer', label: 'HTTP 代理入口' },
+  { value: 'tcpTrans', label: '透明 TCP 代理' },
+];
+
+export const tunnelModeOptions = [
+  ...creatableTunnelModes,
   { value: 'service', label: '虚拟服务' },
 ];
+
+export function proxyMode(mode: string, http: boolean, socks5: boolean) {
+  if (mode === 'mixProxy' && http !== socks5) return http ? 'httpProxy' : 'socks5';
+  return mode;
+}
+
+export const tunnelModeDetails: Record<string, string> = {
+  tcp: '转发 TCP 服务端口到客户端目标',
+  udp: '转发 UDP 服务端口到客户端目标',
+  mixProxy: '提供 HTTP 与 Socks5 代理入口',
+  secret: '使用识别密钥建立直连或经服务端中继',
+  httpProxy: '仅提供 HTTP 代理入口',
+  socks5: '仅提供 SOCKS5 代理入口，支持 TCP 和 UDP',
+  tcpTrans: '转发由系统重定向的 TCP 连接，需要受支持的系统和防火墙规则',
+};
 
 export const resourceSpecs: Record<ResourceSpec['resource'], ResourceSpec> = {
   clients: {

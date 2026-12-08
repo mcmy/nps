@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resourceFields } from '../src/lib/resourceForms.ts';
+import { fieldOptionLabel, resourceFields } from '../src/lib/resourceForms.ts';
 
 const templates = {
   clients: ['client/add', 'client/edit'],
@@ -16,6 +16,13 @@ for (const [resource, paths] of Object.entries(templates)) {
     const fields = [...source.matchAll(/\bname="([a-z][a-z0-9_]+)"/g)].map(match => match[1]);
     assert(fields.length > 10, path);
     for (const field of fields) assert(mapped.has(field), path + ': missing ' + field);
+  }
+}
+for (const fields of Object.values(resourceFields)) {
+  for (const field of fields) {
+    for (const value of field.options ?? []) {
+      if (/^\d+$/.test(value)) assert.notEqual(fieldOptionLabel(field, value), value, field.key);
+    }
   }
 }
 console.log('passed: client, tunnel and host add/edit field mapping');

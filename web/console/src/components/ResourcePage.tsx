@@ -1,8 +1,8 @@
-import { Activity, ArrowDown, ArrowUp, Ban, Copy, Edit3, Eye, Filter, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RefreshCw, RotateCcw, Search, Square, Trash2, Unplug, X } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, Eye, Filter, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RefreshCw, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
 import { copyText } from '../lib/clipboard';
-import { tunnelModeOptions, type ResourceSpec } from '../lib/resources';
+import { creatableTunnelModes, proxyMode, tunnelModeOptions, type ResourceSpec } from '../lib/resources';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery, ResourceList } from '../lib/types';
 import HostRoutes from './HostRoutes';
@@ -15,12 +15,20 @@ interface Props {
   discovery: Discovery;
   actions: Map<string, ActionEntry>;
   spec: ResourceSpec;
+  pageActive: boolean;
+  selectedView: string;
+  views: ResourceWorkspace[];
+  onOpen: (view: ResourceWorkspace) => void;
+  onClose: (view: ResourceWorkspace) => void;
   notify: (message: string, type?: 'success' | 'error') => void;
 }
 
+type WorkspaceBase = { key: string; page: ResourceSpec['resource']; label: string; itemID?: number };
+export type ResourceWorkspace = WorkspaceBase & ({ tool: ResourceTool } | { details: AnyRecord });
+
 const routeDragType = 'application/x-nps-route';
 
-export default function ResourcePage({ discovery, actions, spec, notify }: Props) {
+export default function ResourcePage({ discovery, actions, spec, notify, pageActive, selectedView, views, onOpen, onClose }: Props) {
   const { language, t } = useI18n();
   const [items, setItems] = useState<AnyRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +48,8 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const [qrClient, setQRClient] = useState<AnyRecord | null>(null);
   const [tool, setTool] = useState<ResourceTool | null>(null);
   const [routeHost, setRouteHost] = useState('');
-  const [details, setDetails] = useState<AnyRecord | null>(null);
+  const [expandedClients, setExpandedClients] = useState<Set<number>>(new Set());
+  const listActive = pageActive && selectedView === spec.resource;
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState(true);
   const [columnKeys, setColumnKeys] = useState<string[]>(() => {
@@ -58,9 +67,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const [hostEnabled, setHostEnabled] = useState('');
   const [clientFilter, setClientFilter] = useState(initialQuery.get('client_id') || '');
   const [modeFilter, setModeFilter] = useState(initialQuery.get('mode') || '');
-  // The original list API's empty type means all modes for one client.
-  const allModes = !discovery.session.is_admin || !!clientFilter.trim();
-  const tunnelMode = modeFilter || (allModes ? '' : 'tcp');
+  const tunnelMode = modeFilter;
 
   const clientManagement = spec.resource !== 'clients' || discovery.session.is_admin;
   const has = useCallback((action: string) => actions.has(`${spec.resource}:${action}`) &&
@@ -76,7 +83,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       if (search.trim() && !localFilter) params.set('search', search.trim());
       if (sort || localFilter) params.set('sort', sort || 'route');
       if (clientFilter && (spec.resource === 'tunnels' || spec.resource === 'hosts')) params.set('client_id', clientFilter);
-      if (tunnelMode && spec.resource === 'tunnels') params.set('type', tunnelMode);
+      if (spec.resource === 'tunnels') params.set('type', tunnelMode || 'all');
       const data = await request<ResourceList | AnyRecord[]>(`${entry.path}?${params}`, { method: entry.method });
       if (spec.resource === 'clients') setTraffic(Array.isArray(data) ? undefined : (data as AnyRecord).traffic);
       const list = Array.isArray(data) ? data : Array.isArray(data.items) ? data.items : Array.isArray((data as AnyRecord).rows) ? (data as AnyRecord).rows : [];
@@ -107,21 +114,38 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   }, [actions, clientFilter, hostOnline, hostEnabled, tunnelMode, notify, order, page, pageSize, search, sort, spec.resource]);
 
   useEffect(() => { const timer = window.setTimeout(() => void load(), search ? 250 : 0); return () => window.clearTimeout(timer); }, [load, search]);
-  useEffect(() => { updateHashQuery({ page, limit: pageSize, sort, order, client_id: clientFilter, mode: modeFilter, search }); }, [clientFilter, modeFilter, order, page, pageSize, search, sort]);
   useEffect(() => {
-    if (!live || tool || details || confirm) return;
+    if (pageActive) updateHashQuery(spec.resource, { page, limit: pageSize, sort, order, client_id: clientFilter, mode: modeFilter, search });
+  }, [clientFilter, modeFilter, order, page, pageActive, pageSize, search, sort, spec.resource]);
+  useEffect(() => {
+    function syncQuery() {
+      if (window.location.hash.split('?')[0] !== '#/' + spec.resource) return;
+      const query = readHashQuery();
+      setClientFilter(query.get('client_id') || '');
+      setModeFilter(query.get('mode') || '');
+      setSearch(query.get('search') || '');
+      setPage(Number(query.get('page')) || 1);
+      setPageSize(Number(query.get('limit')) || 25);
+      setSort(query.get('sort') || '');
+      setOrder(query.get('order') || 'asc');
+    }
+    window.addEventListener('hashchange', syncQuery);
+    return () => window.removeEventListener('hashchange', syncQuery);
+  }, [spec.resource]);
+  useEffect(() => {
+    if (!live || !listActive || tool || confirm) return;
     const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 5000);
     return () => window.clearInterval(timer);
-  }, [live, load, tool, details, confirm]);
+  }, [live, load, tool, listActive, confirm]);
   useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify(columnKeys)); }, [columnKeys, spec.resource]);
   useEffect(() => {
-    if (!locateID || loading || tool) return;
+    if (!locateID || loading || tool || !listActive) return;
     const row = document.getElementById(`resource-${locateID}`);
     if (!row) return;
     row.scrollIntoView({ block: 'center' });
     row.focus({ preventScroll: true });
     setLocateID(0);
-  }, [items, loading, locateID, tool]);
+  }, [items, loading, locateID, tool, listActive]);
   useEffect(() => {
     if (spec.resource === 'clients') return;
     let active = true;
@@ -165,19 +189,16 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     else { setSort(field); setOrder('asc'); }
   }
 
-  const createMode = ['tcp', 'udp', 'mixProxy', 'secret'].includes(tunnelMode) ? tunnelMode : 'tcp';
+  const createMode = creatableTunnelModes.some(mode => mode.value === tunnelMode) &&
+    (tunnelMode !== 'tcpTrans' || discovery.features.transparent_tcp) ? tunnelMode : 'tcp';
 
-  async function openItem(item: AnyRecord) {
-    if (spec.resource === 'tunnels' && (item.mode === 'service' || item.generated || item.read_only)) {
-      setDetails(item);
-      return;
-    }
-    setBusy(true);
-    try {
-      const data = has('read') ? await actionRequest(actions, spec.resource, 'read', { id: item.id }) : null;
-      setDetails(data ? adaptLegacyItem(spec.resource, normalizeLegacyKeys(data) as AnyRecord) : item);
-    } catch (error) { notify((error as Error).message, 'error'); }
-    finally { setBusy(false); }
+  function openEditor(editor: ResourceTool) {
+    const key = [spec.resource, editor.kind, editor.id || '', editor.host || '', editor.location || '', editor.clientID || '', editor.mode || ''].map(encodeURIComponent).join('-');
+    onOpen({ key, page: spec.resource, label: editor.kind === 'edit' ? '编辑' : '新增', itemID: editor.id, tool: editor });
+  }
+
+  function openItem(item: AnyRecord) {
+    onOpen({ key: spec.resource + '-details-' + item.id, page: spec.resource, label: '配置详情', itemID: item.id, details: item });
   }
 
   async function runAction() {
@@ -272,8 +293,11 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const allFilteredSelected = selectable.length > 0 && selectable.every(item => selected.has(Number(item.id)));
   const pingable = items.filter(item => item.is_connect && resourceID(item) > 0);
 
-  return <div className="page-enter resource-page">
+  return <>
+    <div role="tabpanel" id={`panel-${spec.resource}`} aria-labelledby={`tab-${spec.resource}`} hidden={!listActive}>
+    <div className={`page-enter resource-page resource-${spec.resource}`}>
     <header className="page-header"><div><h1>{t(spec.title)}</h1><p>{t(spec.description)}</p></div><div className="page-actions">
+      <button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')}><RefreshCw /></button>
       <button className="btn" aria-pressed={live} onClick={() => setLive(value => !value)}>{t(live ? '暂停刷新' : '恢复刷新')}</button>
       <details className="column-picker"><summary className="btn">{t('显示列')}</summary><div className="panel">
         {spec.columns.map(column => <label key={column.key}><input type="checkbox" checked={columnKeys.includes(column.key)}
@@ -281,15 +305,14 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           onChange={event => setColumnKeys(keys => event.target.checked ? [...keys, column.key] : keys.filter(key => key !== column.key))} />
           {t(column.label)}</label>)}
       </div></details>
-      <button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')}><RefreshCw /></button>
+      {spec.resource === 'clients' && has('clear') && <button className="btn" onClick={() => ask({ id: 0, remark: t('全部客户端') }, 'clear')}><RotateCcw />{t('全部重置流量')}</button>}
       {clientManagement && has('ping') && <button className="btn" disabled={!pingable.length || pingable.some(item => pingResults[resourceID(item)] === '…')}
         onClick={() => void Promise.all(pingable.map(ping))}><Activity />{t('测试可见客户端')}</button>}
       {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(''); setTool({ kind: 'routes' }); }}>{t('路由命中测试')}</button>}
-      {spec.resource === 'clients' && has('clear') && <button className="btn danger" onClick={() => ask({ id: 0, remark: t('全部客户端') }, 'clear')}>{t('全部重置流量')}</button>}
-      {has('create') && <button className="btn primary" onClick={() => setTool({ kind: 'create', mode: spec.resource === 'tunnels' ? createMode : undefined, clientID: clientFilter })}><Plus />{t('新增')}</button>}
+      {has('create') && <button className="btn primary" onClick={() => openEditor({ kind: 'create', mode: spec.resource === 'tunnels' ? createMode : undefined, clientID: clientFilter })}><Plus />{t('新增')}</button>}
     </div></header>
-    {traffic && discovery.session.is_admin && <details className="panel editor-group"><summary>{t('服务端转发流量')}</summary>
-      <dl className="details-list">
+    {traffic && discovery.session.is_admin && <details className="panel traffic-panel"><summary><ChevronDown />{t('服务端转发流量')}<span>{formatBytes(traffic.in + traffic.out)}</span></summary>
+      <dl className="detail-grid">
         <DetailRow label={t('接收')} value={`${formatBytes(traffic.in)} · ${formatBytes(traffic.inBps)}/s`} />
         <DetailRow label={t('发送')} value={`${formatBytes(traffic.out)} · ${formatBytes(traffic.outBps)}/s`} />
         <DetailRow label={t('累计流量')} value={formatBytes(traffic.in + traffic.out)} />
@@ -301,7 +324,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       {(spec.resource === 'tunnels' || spec.resource === 'hosts') && <label className="toolbar-filter"><Filter size={14} /><input value={clientFilter} onChange={event => { setClientFilter(event.target.value); setPage(1); }} placeholder={t('客户端 ID')} aria-label={t('客户端 ID')} inputMode="numeric"
         list={spec.resource === 'hosts' ? 'host-clients' : undefined} /></label>}
       {spec.resource === 'hosts' && <datalist id="host-clients">{hostClients.map(client => <option key={client.id} value={client.id}>{client.remark}</option>)}</datalist>}
-      {spec.resource === 'tunnels' && <select className="toolbar-select" value={tunnelMode} onChange={event => { setModeFilter(event.target.value); setPage(1); }} aria-label={t('模式筛选')}>{allModes && <option value="">{t('全部模式')}</option>}{tunnelModeOptions.map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select>}
+      {spec.resource === 'tunnels' && <select className="toolbar-select" value={tunnelMode} onChange={event => { setModeFilter(event.target.value); setPage(1); }} aria-label={t('模式筛选')}><option value="">{t('全部模式')}</option>{tunnelModeOptions.map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select>}
       {spec.resource === 'hosts' && <>
         <select className="toolbar-select" aria-label={t('连接状态')} value={hostOnline} onChange={event => { setHostOnline(event.target.value); setPage(1); }}>
           <option value="">{t('连接状态')}</option><option value="online">{t('在线')}</option><option value="offline">{t('离线')}</option>
@@ -326,14 +349,15 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         {site && <tr className="site-heading"><th colSpan={columns.length + (canBatch ? 2 : 1)}><div className="row-actions">
           <strong>{rows[0].host}</strong>
           {siteLink && <a className="btn" href={siteLink} target="_blank" rel="noreferrer">{t('打开站点')}</a>}
-          {has('create') && <button className="btn" onClick={() => setTool({ kind: 'create', host: rows[0].host, clientID: clientFilter, scheme: rows[0].scheme })}>{t('添加该站点路由')}</button>}
+          {has('create') && <button className="btn" onClick={() => openEditor({ kind: 'create', host: rows[0].host, clientID: clientFilter, scheme: rows[0].scheme })}>{t('添加该站点路由')}</button>}
           {has('match') && <button className="btn" onClick={() => { setRouteHost(rows[0].host); setTool({ kind: 'routes', scheme: rows[0].scheme }); }}>{t('路由与继承')}</button>}
         </div></th></tr>}
         {rows.map(item => {
           const peer = peers.indexOf(item);
           const dragged = dragID ? peers.findIndex(row => row.id === dragID) : -1;
           const routeLink = site && siteURL(site, item.scheme, network, item.location);
-          return <tr key={item.id} id={`resource-${item.id}`} tabIndex={-1} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined}
+          const expanded = expandedClients.has(item.id);
+          return <Fragment key={item.id}><tr id={listActive ? `resource-${item.id}` : undefined} tabIndex={-1} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined}
             onDragOver={peer >= 0 ? event => {
               if (event.dataTransfer.types.includes(routeDragType)) event.preventDefault();
             } : undefined}
@@ -344,16 +368,24 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
               const source = peers.findIndex(row => row.id === sourceID);
               if (source >= 0 && peer !== source) void alterRoute('move', sourceID, { dir: peer < source ? 'up' : 'down' }, Math.abs(peer - source));
             } : undefined}>
-          {canBatch && <td className="select-cell"><input type="checkbox" aria-label={`${t('选择')} #${item.id}`} disabled={!mutable(item)} checked={selected.has(Number(item.id))} onChange={event => { const next = new Set(selected); event.target.checked ? next.add(Number(item.id)) : next.delete(Number(item.id)); setSelected(next); }} /></td>}{columns.map(column => <td key={column.key}>{renderCell(item, column.key, column.kind, t)}</td>)}<td><div className="row-actions">
+          {canBatch && <td className="select-cell"><input type="checkbox" aria-label={`${t('选择')} #${item.id}`} disabled={!mutable(item)} checked={selected.has(Number(item.id))} onChange={event => { const next = new Set(selected); event.target.checked ? next.add(Number(item.id)) : next.delete(Number(item.id)); setSelected(next); }} /></td>}
+          {columns.map((column, index) => <td key={column.key}>{spec.resource === 'clients' && index === 0
+            ? <div className="client-cell"><button className="icon-btn client-expand" aria-label={t(expanded ? '收起客户端信息' : '展开客户端信息')}
+                aria-expanded={expanded} aria-controls={`client-info-${item.id}`} onClick={() => setExpandedClients(current => {
+                  const next = new Set(current);
+                  if (expanded) next.delete(item.id); else next.add(item.id);
+                  return next;
+                })}><ChevronDown /></button>{renderCell(item, column.key, column.kind, t)}</div>
+            : renderCell(item, column.key, column.kind, t)}</td>)}<td className="resource-actions"><div className="row-actions">
         <button className="icon-btn" title={t('查看详情')} aria-label={t('查看详情')} onClick={() => void openItem(item)}><Eye /></button>
-        {has('update') && (mutable(item) || localClient(item)) && <button className="icon-btn" title={t('编辑')} aria-label={t('编辑')} onClick={() => setTool({ kind: 'edit', id: item.id })}><Edit3 /></button>}
+        {has('update') && (mutable(item) || localClient(item)) && <button className="icon-btn" title={t('编辑')} aria-label={t('编辑')} onClick={() => openEditor({ kind: 'edit', id: item.id })}><Edit3 /></button>}
         {spec.resource === 'clients' && actions.has('tunnels:list') && <button className="icon-btn" title={t('查看隧道')} aria-label={t('查看隧道')} onClick={() => navigateResource('tunnels', { client_id: item.id })}><NetworkIcon /></button>}
         {spec.resource === 'clients' && actions.has('hosts:list') && <button className="icon-btn" title={t('查看域名代理')} aria-label={t('查看域名代理')} onClick={() => navigateResource('hosts', { client_id: item.id })}><GlobeIcon /></button>}
         {spec.resource === 'clients' && (has('qrcode') || has('qrcode_generate')) && <button className="icon-btn" title={t('二维码')} aria-label={t('二维码')} onClick={() => setQRClient(item)}><QrCode /></button>}
         {spec.resource === 'clients' && mutable(item) && has('kick') && item.is_connect && <button className="icon-btn" title={t('强制下线')} aria-label={t('强制下线')} onClick={() => ask(item, 'kick')}><Unplug /></button>}
         {spec.resource === 'clients' && mutable(item) && has('upgrade') && item.can_update && <button className="btn" onClick={() => ask(item, 'upgrade')}>{t('升级客户端')}</button>}
         {(spec.resource === 'clients' && item.id > 0 || spec.resource === 'tunnels' && item.mode === 'secret') &&
-          <button className="btn" onClick={() => setTool({ kind: 'launch', id: item.id })}>{t('连接命令')}</button>}
+          <button className="icon-btn" aria-label={t('连接命令')} title={t('连接命令')} onClick={() => setTool({ kind: 'launch', id: item.id })}><Terminal /></button>}
         {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme }); }}>{t('路由')}</button>}
         {routeLink && <a className="btn" href={routeLink} target="_blank" rel="noreferrer">{t('打开路由')}</a>}
         {peer >= 0 && peers.length > 1 && <div className="row-actions">
@@ -388,17 +420,50 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         {canChangeStatus(item) && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
         {mutable(item) && has('delete') && <button className="icon-btn" title={t('删除')} aria-label={t('删除')} onClick={() => ask(item, 'delete')}><Trash2 /></button>}
         {!has('update') && !has('delete') && <MoreHorizontal />}
-      </div></td></tr>;
+      </div></td></tr>
+          {spec.resource === 'clients' && <tr className="client-info-row" id={`client-info-${item.id}`} hidden={!expanded}>
+            <td colSpan={columns.length + (canBatch ? 2 : 1)}><dl className="detail-grid">
+              <DetailRow label={t('备注')} value={item.remark || '—'} />
+              <DetailRow label={t('版本')} value={item.version || '—'} />
+              <DetailRow label={t('地址')} value={item.addr || '—'} />
+              <DetailRow label={t('累计流量')} value={formatBytes(item.total_bytes)} />
+            </dl></td>
+          </tr>}
+          </Fragment>;
         })}
       </Fragment>;
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
     <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><label>{t('每页')}<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ArrowUp className="rotate-90" /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ArrowDown className="rotate-90" /></button></div>
-    {details && <ResourceDetailsDrawer spec={spec} item={details} actions={actions} allowClear={has('clear') && (mutable(details) || localClient(details))} notify={notify} onChanged={() => void load()}
-      onLaunch={() => { setTool({ kind: 'launch', id: details.id }); setDetails(null); }} onClose={() => setDetails(null)} />}
+    </div>
+    </div>
+    {views.map(view => {
+      const active = pageActive && selectedView === view.key;
+      const close = () => onClose(view);
+      return <div key={view.key} role="tabpanel" id={`panel-${view.key}`} aria-labelledby={`tab-${view.key}`} hidden={!active}>
+        {'details' in view ? <ResourceDetails spec={spec} initial={view.details} actions={actions} active={active}
+          allowClear={has('clear') && (mutable(view.details) || localClient(view.details))}
+          allowEdit={has('update') && (mutable(view.details) || localClient(view.details))}
+          notify={notify} onChanged={() => void load()} onClose={close}
+          onEdit={() => openEditor({ kind: 'edit', id: view.itemID })}
+          onLaunch={() => setTool({ kind: 'launch', id: view.itemID })} />
+          : <ResourceEditor tool={view.tool} resource={spec.resource} discovery={discovery} actions={actions}
+            notify={notify} onClose={close} onSaved={mode => {
+              close();
+              if (spec.resource === 'tunnels' && tunnelMode && tunnelMode !== mode &&
+                  !(tunnelMode === 'mixProxy' && ['httpProxy', 'socks5'].includes(mode))) {
+                setModeFilter(mode);
+                setPage(1);
+              } else {
+                void load();
+              }
+            }} />}
+      </div>;
+    })}
+    {pageActive && <>
     {tool?.kind === 'routes' && <HostRoutes actions={actions} hostname={routeHost} scheme={tool.scheme}
       clientID={clientFilter} onChanged={() => void load()} onClose={() => setTool(null)}
-      onOverride={(host, scheme, location) => setTool({ kind: 'create', host, scheme, location, clientID: clientFilter })}
+      onOverride={(host, scheme, location) => { setTool(null); openEditor({ kind: 'create', host, scheme, location, clientID: clientFilter }); }}
       onLocate={id => {
         if (!items.some(item => item.id === id)) {
           setHostEnabled('');
@@ -410,37 +475,51 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         setTool(null);
       }} />}
     {tool?.kind === 'launch' && <LaunchEditor resource={spec.resource} discovery={discovery} actions={actions} id={tool.id!} notify={notify} onClose={() => setTool(null)} />}
-    {(tool?.kind === 'create' || tool?.kind === 'edit') && <ResourceEditor tool={tool} resource={spec.resource} discovery={discovery} actions={actions}
-      notify={notify} onClose={() => setTool(null)} onSaved={(id, added, mode) => {
-        setTool(added && (spec.resource === 'clients' || spec.resource === 'tunnels' && mode === 'secret') ? { kind: 'launch', id } : null);
-        void load();
-      }} />}
     {qrClient && <ClientQRCodeDrawer item={qrClient} actions={actions} onClose={() => setQRClient(null)} notify={notify} />}
     {confirm && <ConfirmDialog title={confirm.title} message={batchProgress ? t('处理中') + ' ' + batchProgress : confirm.message} danger={confirm.danger} busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void runAction()} />}
-  </div>;
+    </>}
+  </>;
 }
 
-function ResourceDetailsDrawer({ spec, item, actions, allowClear, notify, onChanged, onLaunch, onClose }: {
-  spec: ResourceSpec; item: AnyRecord; actions: Map<string, ActionEntry>; notify: Props['notify'];
-  allowClear: boolean;
-  onChanged: () => void; onLaunch: () => void; onClose: () => void;
+function ResourceDetails({ spec, initial, actions, active, allowClear, allowEdit, notify, onChanged, onLaunch, onEdit, onClose }: {
+  spec: ResourceSpec; initial: AnyRecord; actions: Map<string, ActionEntry>; notify: Props['notify'];
+  active: boolean; allowClear: boolean; allowEdit: boolean;
+  onChanged: () => void; onLaunch: () => void; onEdit: () => void; onClose: () => void;
 }) {
   const { t } = useI18n();
+  const [item, setItem] = useState(initial);
+  const [switches, setSwitches] = useState<AnyRecord>({});
+  useEffect(() => {
+    if (!active || !actions.has(spec.resource + ':read') || spec.resource === 'tunnels' && (initial.generated || initial.read_only || initial.mode === 'service')) return;
+    let current = true;
+    void actionRequest(actions, spec.resource, 'read', { id: initial.id })
+      .then(data => {
+        if (!current || !data) return;
+        setItem(adaptLegacyItem(spec.resource, normalizeLegacyKeys(data) as AnyRecord));
+        setSwitches({});
+      })
+      .catch(error => { if (current) notify((error as Error).message, 'error'); });
+    return () => { current = false; };
+  }, [actions, active, initial, notify, spec.resource]);
   const canLaunch = spec.resource === 'clients' && item.id > 0 || spec.resource === 'tunnels' && item.mode === 'secret';
   const fields = ['verify_key', 'local_addr', 'install_id', 'platform', 'version', 'last_online_time', 'service_kind',
     'target_type', 'location_kind', 'effective_rank', 'regex_rank', 'inherited_by', 'now_conn', 'upload_rate', 'download_rate'];
-  const [switches, setSwitches] = useState(item);
   const [pending, setPending] = useState(false);
   const toggleModes = item.mode === 'mixProxy' ?
     [['http', 'http_proxy', '启用 HTTP 代理'], ['socks5', 'socks5_proxy', '启用 SOCKS5']] : [];
   const clearModes: Array<[string, string]> = [['flow', '重置流量'], ['flow_limit', '清除流量上限'], ['time_limit', '清除到期限制']];
   if (spec.resource === 'clients') clearModes.push(['rate_limit', '清除速率上限'], ['conn_limit', '清除连接数限制'], ['tunnel_limit', '清除隧道数限制']);
-  return <Drawer title={t('配置详情')} subtitle={spec.title + ' #' + item.id} onClose={onClose}
-    footer={<>{canLaunch && <button className="btn" onClick={onLaunch}>{t('连接命令')}</button>}
-      <button className="btn" onClick={onClose}>{t('关闭')}</button></>}>
-    <dl className="details-list">{spec.columns.map(column => <DetailRow key={column.key} label={t(column.label)}
+  return <section className="page-enter workspace-editor">
+    <header className="page-header"><div><h1>{t('配置详情')}</h1><p>{t(spec.title)} #{item.id}</p></div>
+      <div className="page-actions">{canLaunch && <button className="btn" onClick={onLaunch}>{t('连接命令')}</button>}
+        {allowEdit && <button className="btn" onClick={onEdit}><Edit3 />{t('编辑')}</button>}
+        <button className="btn" onClick={onClose}>{t('返回列表')}</button>
+      </div>
+    </header>
+    <div className="panel workspace-body">
+    <dl className="detail-grid">{spec.columns.map(column => <DetailRow key={column.key} label={t(column.label)}
       value={renderCell(item, column.key, column.kind, t)} />)}
-      {fields.filter(key => item[key] !== undefined && item[key] !== '').map(key => <DetailRow key={key} label={t(key)} value={item[key]} />)}
+      {fields.filter(key => item[key] !== undefined && item[key] !== '').map(key => <DetailRow key={key} label={t(key)} value={String(item[key])} />)}
       {spec.resource === 'hosts' && item.scheme !== 'http' && <DetailRow label={t('HTTPS 模式')}
         value={t(item.https_just_proxy ? 'TLS 透传' : item.tls_offload ? 'TLS 卸载' : 'HTTPS 反向代理')} />}
     </dl>
@@ -452,12 +531,12 @@ function ResourceDetailsDrawer({ spec, item, actions, allowClear, notify, onChan
     {item.shaped && <details className="editor-group"><summary>{t('流量整形')}</summary>
       <pre className="console-output">{JSON.stringify(item.shaped, null, 2)}</pre></details>}
     {toggleModes.length > 0 && actions.has(spec.resource + ':start') && actions.has(spec.resource + ':stop') && <div className="row-actions">
-      {toggleModes.map(([mode, field, label]) => <button className="btn" key={mode} aria-pressed={!!switches[field]} disabled={pending}
+      {toggleModes.map(([mode, field, label]) => <button className="btn" key={mode} aria-pressed={!!(switches[field] ?? item[field])} disabled={pending}
         onClick={async () => {
           setPending(true);
           try {
-            const result = await actionRequest(actions, spec.resource, switches[field] ? 'stop' : 'start', { id: item.id }, { mode });
-            setSwitches(value => ({ ...value, [field]: !value[field] }));
+            const result = await actionRequest(actions, spec.resource, (switches[field] ?? item[field]) ? 'stop' : 'start', { id: item.id }, { mode });
+            setSwitches(value => ({ ...value, [field]: !(value[field] ?? item[field]) }));
             notify(result.msg);
             onChanged();
           } catch (error) { notify((error as Error).message, 'error'); }
@@ -473,7 +552,8 @@ function ResourceDetailsDrawer({ spec, item, actions, allowClear, notify, onChan
         } catch (error) { notify((error as Error).message, 'error'); }
       }}>{t(label)}</button>)}
     </div>}
-  </Drawer>;
+    </div>
+  </section>;
 }
 
 function ClientQRCodeDrawer({ item, actions, notify, onClose }: { item: AnyRecord; actions: Map<string, ActionEntry>; notify: (message: string, type?: 'success' | 'error') => void; onClose: () => void }) {
@@ -504,8 +584,8 @@ function ClientQRCodeDrawer({ item, actions, notify, onClose }: { item: AnyRecor
   </Drawer>;
 }
 
-function DetailRow({ label, value }: { label: string; value: any }) {
-  return <div><dt>{label}</dt><dd>{String(value)}</dd></div>;
+function DetailRow({ label, value }: { label: string; value: ReactNode }) {
+  return <div><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
 
@@ -534,13 +614,14 @@ function renderCell(item: AnyRecord, key: string, kind = '', t: (value: string) 
   if (kind === 'title') return <div><div className="cell-title">{value || t('未命名')}</div>{item.id && key !== 'username' && <div className="cell-sub">#{item.id}</div>}</div>;
   if (kind === 'online' || kind === 'inverseOnline') {
     const enabled = kind === 'inverseOnline' ? !value : !!value;
-    return <span className={`badge ${enabled ? 'ok' : 'off'}`}>{t(enabled ? '正常' : '停用')}</span>;
+    const label = key === 'is_connect' ? (enabled ? '在线' : '离线') : (enabled ? '已启用' : '已停用');
+    return <span className={`badge ${enabled ? 'ok' : 'off'}`}>{t(label)}</span>;
   }
   if (kind === 'bytes') return <span className="mono">{formatBytes(Number(value || 0), key.includes('rate'))}{key.includes('rate') && '/s'}</span>;
   if (kind === 'time') return formatDateTime(value, t('无限制'), { dateStyle: 'short', timeStyle: 'short' });
   if (kind === 'client') return String(item.client?.remark || value || '-');
   if (kind === 'mono' || kind === 'id' || kind === 'number') return <span className="mono">{String(value ?? '-')}</span>;
-  if (kind === 'mode') return <span className="badge mode-badge">{modeLabel(value, t)}</span>;
+  if (kind === 'mode') return <span className="badge mode-badge">{modeLabel(key === 'mode' ? proxyMode(value, !!item.http_proxy, !!item.socks5_proxy) : value, t)}</span>;
   return String(value ?? '-');
 }
 
@@ -609,9 +690,10 @@ function readHashQuery() {
   return new URLSearchParams(index >= 0 ? raw.slice(index + 1) : '');
 }
 
-function updateHashQuery(values: Record<string, string | number>) {
+function updateHashQuery(resource: string, values: Record<string, string | number>) {
   const raw = window.location.hash.replace(/^#\/?/, '');
-  const page = raw.split('?')[0] || 'dashboard';
+  const page = raw.split('?')[0];
+  if (page !== resource) return;
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
     if (String(value) === '') continue;

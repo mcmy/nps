@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { verifyPasskeys } from './passkey.mjs';
-import { verifyLegacy, verifyWorkspace } from './workspace.mjs';
+import { verifyLegacy, verifyTunnelModes, verifyWorkspace } from './workspace.mjs';
 import { verifyModernReview } from './review.mjs';
 import { verifyLocalProxy } from './local-proxy.mjs';
 
@@ -39,7 +39,7 @@ const settings = (mode, password = 'console-fixture') => [
   'web_ip=127.0.0.1', 'web_port=' + webPort, 'web_base_url=/manage',
   'web_username=admin', 'web_password=' + password,
   'allow_user_login=true', 'allow_user_register=true', 'allow_user_vkey_login=true',
-  'allow_local_proxy=true', 'public_vkey=console-fixture-public', 'visitor_vkey=console-fixture-visitor',
+  'allow_local_proxy=true', 'allow_multi_ip=true', 'public_vkey=console-fixture-public', 'visitor_vkey=console-fixture-visitor',
   'open_captcha=false', 'force_pow=true', 'pow_bits=4', 'bridge_ip=127.0.0.1', 'bridge_port=' + bridgePort,
   'http_proxy_port=0', 'https_proxy_port=0', 'http_proxy_access_port=18080', 'login_ban_time=0', 'allow_time_limit=true',
   'ip_register_ip=127.0.0.1', 'ip_register_port=' + registrationPort,
@@ -78,6 +78,7 @@ async function verifyConsoles(browser, switchMode) {
   assert.equal((await visitor.request.get(registration + '/static/js/language.js')).status(), 404);
   await visitor.context().close();
   const resources = await verifyWorkspace(browser, panel);
+  await verifyTunnelModes(browser, panel, resources.clientID);
   await verifyModernReview(browser, panel);
   await verifyPasskeys(browser, panel, switchMode, async (request, password) => {
     await writeFile(config, settings('modern', password), { mode: 0o600 });

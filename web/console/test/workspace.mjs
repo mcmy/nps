@@ -38,10 +38,18 @@ export async function verifyWorkspace(browser, panel) {
   await page.getByRole('button', { name: '客户端', exact: true }).click();
   await page.getByRole('button', { name: '新增', exact: true }).click();
   await page.locator('input[name=remark]').fill(remark);
+  const draft = page.getByRole('tab', { name: '新增 · 客户端', exact: true });
+  assert.equal(await draft.getAttribute('aria-selected'), 'true');
+  await page.getByRole('tab', { name: '客户端', exact: true }).click();
+  await page.getByRole('table').waitFor();
+  await page.getByRole('tab', { name: '全局设置', exact: true }).click();
+  await draft.click();
+  assert.equal(await page.getByRole('tabpanel').locator('input[name=remark]').inputValue(), remark);
   saved = page.waitForResponse(response => response.url().endsWith('/client/add'));
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const client = await (await saved).json();
   assert.equal(client.status, 1, JSON.stringify(client));
+  await page.locator(`#resource-${client.id}`).getByRole('button', { name: '连接命令' }).click();
   await page.locator('select[name=run]').selectOption('docker');
   const npc = page.locator('[data-output=one]');
   assert.match(await npc.textContent(), /ghcr\.io\/mcmy\/nps-client /);
@@ -60,7 +68,26 @@ export async function verifyWorkspace(browser, panel) {
   saved = page.waitForResponse(response => response.url().endsWith('/client/edit'));
   await page.getByRole('button', { name: '保存', exact: true }).click();
   assert.equal((await (await saved).json()).status, 1);
-  await page.getByText(remark + '-edited', { exact: true }).waitFor();
+  const clientRow = page.locator(`#resource-${client.id}`).filter({ hasText: remark + '-edited' });
+  await clientRow.waitFor();
+  const expand = clientRow.getByRole('button', { name: '展开客户端信息' });
+  await expand.click();
+  assert.equal(await clientRow.getByRole('button', { name: '收起客户端信息' }).getAttribute('aria-expanded'), 'true');
+  await clientRow.getByRole('button', { name: '查看详情' }).click();
+  await page.getByRole('tab', { name: `配置详情 · 客户端 #${client.id}` }).waitFor();
+  await page.getByRole('tabpanel').getByText(remark + '-edited', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '返回列表', exact: true }).click();
+  await clientRow.getByRole('button', { name: '编辑' }).click();
+  await page.getByRole('tabpanel').locator('input[name=remark]').fill('discarded-draft');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await clientRow.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '新增', exact: true }).click();
+  await draft.waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  assert.equal(await draft.getAttribute('aria-selected'), 'true');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.getByRole('button', { name: '隧道', exact: true }).click();
   await page.getByRole('button', { name: '新增', exact: true }).click();
@@ -80,9 +107,9 @@ export async function verifyWorkspace(browser, panel) {
   await page.locator('select[name=client_id]').selectOption(String(client.id));
   await page.locator('input[name=host]').fill(host);
   await page.locator('textarea[name=target]').fill('127.0.0.1:80');
-  await page.getByRole('button', { name: '展开高级设置' }).click();
+  await page.getByRole('button', { name: '路由', exact: true }).click();
   await page.getByLabel('匹配方式').selectOption('exact');
-  await page.getByRole('dialog').getByLabel('匹配路径', { exact: true }).fill('/');
+  await page.getByRole('tabpanel').getByLabel('匹配路径', { exact: true }).fill('/');
   const preview = page.waitForResponse(response => response.url().endsWith('/index/hostpreview'));
   await page.getByRole('button', { name: '预览路由', exact: true }).click();
   assert.equal((await (await preview).json()).data.location, '= /');
@@ -133,4 +160,119 @@ export async function verifyLegacy(browser, panel, { clientID, asset }) {
   assert.deepEqual(forbidden, []);
   await page.context().close();
   console.log('passed: classic landing, login, both Docker generators, modern asset denied');
+}
+
+export async function verifyTunnelModes(browser, panel, clientID) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(panel + '/');
+    await page.locator('#auth-username').fill('admin');
+    await page.locator('#auth-password').fill('console-fixture');
+    await page.locator('button[type=submit]').click();
+    await page.getByRole('button', { name: '隧道', exact: true }).click();
+    const panelBody = () => page.getByRole('tabpanel');
+    const input = name => panelBody().locator(`[name=${name}]`);
+    const button = name => panelBody().getByRole('button', { name, exact: true });
+    const group = name => button(name).click();
+    const save = async action => {
+      const pending = page.waitForResponse(response => response.url().endsWith('/index/' + action));
+      await button('保存').click();
+      const json = await (await pending).json();
+      assert.equal(json.status, 1, JSON.stringify(json));
+      return json.id;
+    };
+    const read = async id => {
+      const response = await page.request.post(panel + '/api/v1/index/getonetunnel', { form: { id } });
+      assert.equal(response.status(), 200);
+      const body = await response.json();
+      return body.data ?? body;
+    };
+    const bootstrap = await (await page.request.get(panel + '/api/v1/auth/bootstrap')).json();
+    const expected = ['tcp', 'udp', 'mixProxy', 'secret', 'httpProxy', 'socks5'];
+    if (bootstrap.features.transparent_tcp) expected.push('tcpTrans');
+
+    for (const mode of expected) {
+      await button('新增').click();
+      await input('type').first().waitFor();
+      const options = await input('type').evaluateAll(items => items.map(item => [item.value, item.labels[0].textContent.trim()]));
+      assert.deepEqual(options.map(([value]) => value), expected);
+      assert(options.filter(([value, label]) => label === value).length === 0);
+      await panelBody().locator(`input[name=type][value=${mode}]`).check();
+      await input('client_id').selectOption(String(clientID));
+      await input('remark').fill('mode-' + mode);
+      if (mode === 'secret') {
+        assert.equal(await input('port').count(), 0);
+        await input('password').fill('fixture-secret-mode');
+        await input('target_type').selectOption('udp');
+        await input('no_relay').selectOption('1');
+      } else {
+        await input('port').fill('0');
+        await input('server_ip').fill('127.0.0.1');
+      }
+      if (['tcp', 'udp', 'secret'].includes(mode)) await input('target').fill('127.0.0.1:9000');
+      else assert.equal(await input('target').count(), 0);
+      const proxy = ['mixProxy', 'httpProxy', 'socks5'].includes(mode);
+      if (proxy || mode === 'secret') {
+        const acl = await input('dest_acl_mode').locator('option').allTextContents();
+        assert.deepEqual(acl, ['禁用', '白名单', '黑名单']);
+        await input('dest_acl_mode').selectOption('1');
+        await input('dest_acl_rules').fill('127.0.0.1');
+      }
+      if (mode === 'mixProxy') await input('enable_socks5').selectOption('0');
+      if (proxy) {
+        await group('安全');
+        await input('auth').fill('fixture-user:fixture-password');
+      }
+      await group('网络');
+      const compression = await input('compress').locator('option').allTextContents();
+      assert.deepEqual(compression, ['继承客户端设置', 'Snappy', 'Zstandard', '禁用']);
+      if (mode === 'udp' || mode === 'tcpTrans') {
+        await input('proxy_protocol').selectOption('2');
+        if (mode === 'udp') await input('proxy_protocol_each').selectOption('1');
+      }
+      if (mode === 'tcp') {
+        await group('健康检查');
+        await input('health_check').selectOption('1');
+        await input('health_check_type').selectOption('https');
+        await input('health_check_path').fill('/live');
+      }
+      const id = await save('add');
+      const record = await read(id);
+      assert.equal(record.Mode, proxy ? 'mixProxy' : mode);
+      assert.equal(record.Compress ?? '', '');
+      if (mode === 'tcp') assert.equal(record.HealthConfig.Type, 'https');
+      if (mode === 'udp') assert.equal(record.Target.ProxyProtocolEach, true);
+      if (mode === 'secret') assert.equal(record.NoRelay, true);
+      if (proxy) assert.equal(record.UserAuth.Content, 'fixture-user:fixture-password');
+      if (proxy || mode === 'secret') assert.equal(record.DestAclMode, 1);
+
+      const row = page.locator('#resource-' + id);
+      await row.getByRole('button', { name: '编辑', exact: true }).click();
+      assert.equal(await panelBody().locator('input[name=type]:checked').inputValue(), mode === 'mixProxy' ? 'httpProxy' : mode);
+      if (mode === 'secret') await input('no_relay').selectOption('0');
+      if (mode === 'mixProxy') {
+        await panelBody().locator('input[name=type][value=mixProxy]').check();
+        assert.equal(await input('enable_socks5').inputValue(), '0');
+        await input('enable_http').selectOption('0');
+        await input('enable_socks5').selectOption('1');
+      }
+      if (proxy || mode === 'secret') await input('dest_acl_mode').selectOption('2');
+      await group('网络');
+      assert.equal(await input('compress').inputValue(), '');
+      await input('compress').selectOption('off');
+      await save('edit');
+      const edited = await read(id);
+      assert.equal(edited.Mode, proxy ? 'mixProxy' : mode);
+      assert.equal(edited.Compress, 'off');
+      if (mode === 'secret') assert.equal(edited.NoRelay ?? false, false);
+      if (mode === 'mixProxy') assert(edited.Socks5Proxy && !edited.HttpProxy);
+      if (proxy || mode === 'secret') assert.equal(edited.DestAclMode, 2);
+      await page.getByRole('combobox', { name: '模式筛选' }).selectOption(mode);
+      await row.waitFor();
+      await page.getByRole('combobox', { name: '模式筛选' }).selectOption('');
+    }
+    console.log('passed: create, edit and filter every available tunnel mode, configuration labels and saved wire values');
+  } finally {
+    await page.context().close();
+  }
 }

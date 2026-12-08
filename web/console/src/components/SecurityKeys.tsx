@@ -1,4 +1,4 @@
-import { KeyRound, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Fingerprint, KeyRound, LoaderCircle, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { passkeyModule, passkeysAvailable, keyError } from '../lib/passkey';
 import { useI18n } from '../lib/i18n';
@@ -35,8 +35,15 @@ export default function SecurityKeys({ base, notify }: { base: string; notify: (
           <div className="field"><label htmlFor="key-name">{t('密钥名称')}<span className="security-optional">{t('选填')}</span></label><input id="key-name" maxLength={40} value={name} onChange={e => setName(e.target.value)} placeholder={t('例如：日常使用的安全密钥')} /><small>{t('起一个容易识别的名称，方便管理多个密钥。')}</small></div>
           <div className="security-bind-actions"><button type="submit" className="btn primary" disabled={busy || !available}>{busy ? <LoaderCircle className="security-spinner" /> : <Plus />}{t(busy ? '处理中…' : '绑定安全密钥')}</button></div>
         </form>
+        <div className="security-note"><Fingerprint size={20} /><p>{t('密钥须支持可发现凭据和用户验证，使用时可能需要 PIN、指纹或面容验证。')}</p></div>
         {!available && <div className="security-unavailable" role="alert">{t('安全密钥需要 HTTPS 或 localhost 及支持 WebAuthn 的浏览器')}</div>}
       </section>
+      <aside className="panel security-guide" aria-labelledby="guide-title">
+        <span className="security-guide-icon"><ShieldCheck size={22} /></span>
+        <h2 id="guide-title">{t('一次绑定，轻松登录')}</h2>
+        <p>{t('私钥由你的设备保管，登录时只需按提示验证身份。')}</p>
+        <ol>{['为密钥添加一个名称', '按浏览器提示完成绑定', '下次选择安全密钥登录'].map(step => <li key={step}>{t(step)}</li>)}</ol>
+      </aside>
     </div>
     <section className="panel security-list" aria-labelledby="keys-title">
       <header className="security-list-head"><div><h2 id="keys-title">{t('已绑定的密钥')}<span className="security-count">{items.length}</span></h2><p>{t('管理当前账号在此站点使用的安全密钥。')}</p></div><button type="button" className="btn" disabled={loading || busy || !available} onClick={() => void load()}><RefreshCw className={loading ? 'security-spinner' : ''} />{t('刷新')}</button></header>

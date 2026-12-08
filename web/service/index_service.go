@@ -260,9 +260,18 @@ func (s DefaultIndexService) EditTunnel(input TunnelInput) (TunnelMutation, erro
 	if probe.Port <= 0 {
 		probe.Port = tunnel.Port
 	}
-	if probe.Port != tunnel.Port || probe.Mode != tunnel.Mode || probe.Socks5Proxy != tunnel.Socks5Proxy {
+	if probe.Port != tunnel.Port {
 		if _, err := s.resolveTunnelPort(probe); err != nil {
 			return TunnelMutation{}, err
+		}
+	} else {
+		// The current instance still owns its sockets. Test only protocols
+		// the edit would add on this port.
+		beforeTCP, beforeUDP := tunnel.ListenKinds()
+		afterTCP, afterUDP := probe.ListenKinds()
+		if afterTCP && !beforeTCP && !s.Backend.Runtime.TunnelPortAvailable(&model.Tunnel{Port: probe.Port, Mode: "tcp"}) ||
+			afterUDP && !beforeUDP && !s.Backend.Runtime.TunnelPortAvailable(&model.Tunnel{Port: probe.Port, Mode: "udp"}) {
+			return TunnelMutation{}, ErrPortUnavailable
 		}
 	}
 

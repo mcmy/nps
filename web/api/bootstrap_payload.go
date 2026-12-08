@@ -53,6 +53,7 @@ type BootstrapFeatures struct {
 	SystemInfoDisplay       bool `json:"system_info_display"`
 	OpenCaptcha             bool `json:"open_captcha"`
 	ShapingEnabled          bool `json:"shaping_enabled"`
+	TransparentTCP          bool `json:"transparent_tcp"`
 }
 
 type BootstrapSecurity struct {

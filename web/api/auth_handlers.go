@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/hex"
+	"runtime"
 	"strings"
 
 	"github.com/djylb/nps/lib/clock"
@@ -90,6 +91,7 @@ func (a *App) bootstrapPayloadWithShellAssets(c Context, shellAssets ui.Manageme
 			SystemInfoDisplay:       cfg.Feature.SystemInfoDisplay,
 			OpenCaptcha:             cfg.Feature.OpenCaptcha,
 			ShapingEnabled:          info.ShapingConfigured,
+			TransparentTCP:          runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "freebsd",
 		},
 		Security: BootstrapSecurity{
 			SecureMode: cfg.Security.SecureMode,
