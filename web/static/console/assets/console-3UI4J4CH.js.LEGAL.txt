@@ -63,6 +63,7 @@ lucide-react/dist/esm/icons/circle-check.mjs:
 lucide-react/dist/esm/icons/circle-gauge.mjs:
 lucide-react/dist/esm/icons/circle-question-mark.mjs:
 lucide-react/dist/esm/icons/circle-x.mjs:
+lucide-react/dist/esm/icons/copy.mjs:
 lucide-react/dist/esm/icons/earth.mjs:
 lucide-react/dist/esm/icons/ellipsis.mjs:
 lucide-react/dist/esm/icons/eye.mjs:

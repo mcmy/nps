@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { actionRequest, pageData } from '../lib/api';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
+import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import { ConfirmDialog } from './Overlay';
@@ -89,6 +90,12 @@ export function InstallCommands({ discovery, notify, onClose }: { discovery: Dis
     void getLaunchCore(discovery.app.web_base_url).then(setCore).catch(error => notify(error.message, 'error'));
   }, [discovery, notify]);
   const command = core?.serverDocker(image) || '';
+  const scenarios = [
+    ['域名转发', '把域名解析到 NPS 服务器。在客户端的域名代理页添加域名和目标，例如 a.example.com → 127.0.0.1:81，b.example.com → 127.0.0.1:82。使用 HTTPS 时配置 HTTPS 监听端口及证书来源。'],
+    ['TCP 隧道', '在客户端的隧道页创建 TCP 端口转发。将服务端端口 8001 指向内网 10.1.50.101:22，访问时对 NPS 的公开地址执行 ssh -p 8001。'],
+    ['UDP 隧道', '在客户端的隧道页创建 UDP 端口转发。将服务端端口 53 指向内网 DNS 10.1.50.102:53，查询时将 NPS 的公开地址作为 DNS 服务器。'],
+    ['混合代理', '创建混合代理并指定服务端端口，例如 8004。启用需要的 HTTP 或 SOCKS5 协议，配置代理认证和目标访问规则，在外网将 NPS 的公开地址和端口设为代理。'],
+  ];
   return <section className="page-enter">
     <header className="page-header"><h1>{t('安装命令')}</h1><button className="btn" onClick={onClose}>{t('返回控制台')}</button></header>
     <section className="panel editor-group">
@@ -100,11 +107,16 @@ export function InstallCommands({ discovery, notify, onClose }: { discovery: Dis
       <pre id="server-docker-command" className="console-output">{command}</pre>
       <div className="row-actions">
         <button className="btn" disabled={!command} onClick={async () => {
-          try { await navigator.clipboard.writeText(command); notify(t('已复制')); }
+          try { await copyText(command); notify(t('已复制')); }
           catch (error) { notify((error as Error).message, 'error'); }
         }}>{t('复制')}</button>
-        <a className="btn" href="https://d-jy.net/docs/nps/" target="_blank" rel="noreferrer">{t('帮助')}</a>
+        <a className="btn" href="https://d-jy.net/docs/nps/" target="_blank" rel="noreferrer">{t('项目文档')}</a>
       </div>
+    </section>
+    <section className="panel editor-group">
+      <h2>{t('配置示例')}</h2>
+      <p>{t('创建客户端后，在该行打开连接命令，用生成的命令在内网运行 NPC。一个客户端可以配置多个隧道和域名。')}</p>
+      {scenarios.map(([title, instruction]) => <details className="editor-group" key={title}><summary>{t(title)}</summary><p>{t(instruction)}</p></details>)}
     </section>
   </section>;
 }

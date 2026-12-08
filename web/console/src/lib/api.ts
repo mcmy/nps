@@ -150,14 +150,14 @@ export function actionMap(discovery: Discovery) {
   return new Map(discovery.actions.map(entry => [entry.resource + ':' + entry.action, entry]));
 }
 
-export async function actionRequest(actions: Map<string, ActionEntry>, resource: string, action: string, params: AnyRecord = {}, body: AnyRecord = {}) {
+export async function actionRequest(actions: Map<string, ActionEntry>, resource: string, action: string, params: AnyRecord = {}, body: AnyRecord = {}, signal?: AbortSignal) {
   const spec = actions.get(resource + ':' + action);
   if (!spec) throw new Error('当前账号没有执行此操作的权限');
   const form = new URLSearchParams();
   for (const [key, value] of Object.entries({ ...body, ...params })) {
     if (value !== undefined && value !== null) form.set(key, String(value));
   }
-  return spec.method === 'GET' ? request(spec.path + '?' + form) : request(spec.path, { method: spec.method, body: form });
+  return spec.method === 'GET' ? request(spec.path + '?' + form, { signal }) : request(spec.path, { method: spec.method, body: form, signal });
 }
 
 export function normalizeLegacyKeys(value: unknown): unknown {

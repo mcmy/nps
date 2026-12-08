@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function verifyPasskeys(browser, panel, switchMode) {
+export async function verifyPasskeys(browser, panel, switchMode, rotateAdminPassword) {
   const page = await browser.newPage();
   page.on('dialog', dialog => dialog.accept());
   const cdp = await page.context().newCDPSession(page);
@@ -111,7 +111,28 @@ export async function verifyPasskeys(browser, panel, switchMode) {
   assert.equal((await session()).authenticated, false);
   await modernPassword(user, 'fixture-password');
   assert.deepEqual((await session()).client_ids, client.client_ids);
+
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.locator('#auth-username').waitFor();
+  await cdp.send('WebAuthn.clearCredentials', { authenticatorId });
+  await modernPassword('admin', 'console-fixture');
+  await page.getByRole('button', { name: '安全密钥', exact: true }).click();
+  await page.locator('#key-name').fill('rotation-fixture');
+  await page.getByRole('button', { name: '绑定安全密钥', exact: true }).click();
+  await page.getByText('rotation-fixture', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  login = finish();
+  await page.getByRole('button', { name: '使用安全密钥登录' }).click();
+  assert.equal((await login).status(), 200);
+  assert.equal((await page.request.get(panel + '/api/v1/global/export')).status(), 200);
+  await rotateAdminPassword(page.request, 'console-rotated');
+  assert.equal((await page.request.get(panel + '/api/v1/global/export')).status(), 401);
+  assert.equal((await session()).authenticated, false);
+  await modernPassword('admin', 'console-rotated');
+  assert.equal((await page.request.get(panel + '/api/v1/global/export')).status(), 200);
+  await rotateAdminPassword(page.request, 'console-fixture');
+
   assert.deepEqual(violations, []);
   await page.context().close();
-  console.log('passed: modern admin enrollment → classic login; classic client enrollment → modern login, same client scope and forbidden admin API');
+  console.log('passed: Passkey enrollment and removal in both consoles, cross-console login and role scope, live administrator password rotation');
 }

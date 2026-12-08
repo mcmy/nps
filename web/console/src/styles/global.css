@@ -463,6 +463,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .toast-region { position: fixed; right: 18px; bottom: 18px; z-index: 200; display: grid; gap: 8px; pointer-events: none; }
 .toast { width: min(360px, calc(100vw - 36px)); min-height: 48px; padding: 11px 13px; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--brand); border-radius: var(--radius); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 220ms cubic-bezier(.2,.8,.2,1) both; font-size: 12px; }
 .toast.error { border-left-color: var(--danger); }
+.toast span { max-height: min(50vh, 24rem); overflow: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.site-heading th { position: static; background: var(--surface); }
+.site-heading .row-actions { justify-content: flex-start; }
+.resource-page td:last-child { min-width: 150px; }
+.resource-page td:last-child .row-actions, .site-heading .row-actions, .route-entry-table .row-actions { flex-wrap: wrap; }
+.route-entry-table td { white-space: normal; overflow-wrap: anywhere; }
+.route-entry-table td:last-child { min-width: 150px; }
+.route-entry-table .row-actions { justify-content: flex-start; }
+.route-reach p { white-space: normal; }
+.route-drop-target { outline: 1px dashed var(--brand); outline-offset: -2px; }
+.route-grip { cursor: grab; }
+.resource-page tr:focus { outline: 2px solid var(--brand); outline-offset: -2px; }
 .toast svg { width: 17px; flex: 0 0 auto; color: var(--brand); }
 .toast.error svg { color: var(--danger); }
 .toast button { margin-left: auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; }

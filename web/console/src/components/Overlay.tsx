@@ -37,10 +37,10 @@ export function Drawer({ title, subtitle, children, footer, onClose }: { title: 
 export function ConfirmDialog({ title, message, danger = true, busy, onCancel, onConfirm }: { title: string; message: string; danger?: boolean; busy?: boolean; onCancel: () => void; onConfirm: () => void }) {
   const { t } = useI18n();
   const { closing, dismiss } = useAnimatedDismiss(onCancel);
-  useEffect(() => { const key = (event: KeyboardEvent) => event.key === 'Escape' && dismiss(); window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, [dismiss]);
-  return createPortal(<div className={`dialog-backdrop ${closing ? 'closing' : ''}`} onPointerDown={event => event.target === event.currentTarget && dismiss()}>
+  useEffect(() => { const key = (event: KeyboardEvent) => !busy && event.key === 'Escape' && dismiss(); window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, [busy, dismiss]);
+  return createPortal(<div className={`dialog-backdrop ${closing ? 'closing' : ''}`} onPointerDown={event => !busy && event.target === event.currentTarget && dismiss()}>
     <section className="dialog" role="alertdialog" aria-modal="true"><div className="dialog-icon"><AlertTriangle /></div><h3>{title}</h3><p>{message}</p>
-      <div className="dialog-actions"><button className="btn" onClick={dismiss}>{t('取消')}</button><button autoFocus className={`btn ${danger ? 'danger' : 'primary'}`} disabled={busy} onClick={onConfirm}>{t(busy ? '处理中…' : '确认')}</button></div>
+      <div className="dialog-actions"><button className="btn" disabled={busy} onClick={dismiss}>{t('取消')}</button><button autoFocus className={`btn ${danger ? 'danger' : 'primary'}`} disabled={busy} onClick={onConfirm}>{t(busy ? '处理中…' : '确认')}</button></div>
     </section>
   </div>, document.body);
 }

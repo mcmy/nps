@@ -82,7 +82,7 @@ export async function verifyWorkspace(browser, panel) {
   await page.locator('textarea[name=target]').fill('127.0.0.1:80');
   await page.getByRole('button', { name: '展开高级设置' }).click();
   await page.getByLabel('匹配方式').selectOption('exact');
-  await page.getByLabel('匹配路径', { exact: true }).fill('/');
+  await page.getByRole('dialog').getByLabel('匹配路径', { exact: true }).fill('/');
   const preview = page.waitForResponse(response => response.url().endsWith('/index/hostpreview'));
   await page.getByRole('button', { name: '预览路由', exact: true }).click();
   assert.equal((await (await preview).json()).data.location, '= /');
@@ -90,7 +90,7 @@ export async function verifyWorkspace(browser, panel) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const created = await (await saved).json();
   assert.equal(created.status, 1, JSON.stringify(created));
-  await page.getByText(host, { exact: true }).waitFor();
+  await page.locator(`#resource-${created.id}`).getByText(host, { exact: true }).waitFor();
   await page.getByRole('button', { name: '路由命中测试' }).click();
   await page.locator('input[name=host]').fill(host);
   const match = page.waitForResponse(response => response.url().endsWith('/index/hostmatch'));

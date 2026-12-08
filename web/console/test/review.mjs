@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+
+export async function verifyModernReview(browser, panel) {
+  const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' });
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    document.addEventListener('copy', () => {
+      window.copiedNPSValue = document.activeElement?.value;
+    });
+  });
+  const page = await context.newPage();
+  const origin = new URL(panel).origin;
+  await page.context().route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  page.on('dialog', dialog => dialog.accept());
+  page.setDefaultTimeout(12_000);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const row = id => page.locator('#resource-' + id);
+  const input = name => page.locator(`[name=${name}]`);
+  const dialog = () => page.getByRole('dialog');
+  const close = async () => {
+    await dialog().getByRole('button', { name: '关闭', exact: true }).last().click();
+    await dialog().waitFor({ state: 'detached' });
+  };
+  const api = async (path, form) => {
+    const response = await page.request.post(panel + '/api/v1/' + path, { form });
+    assert.equal(response.status(), 200, path);
+    const json = await response.json();
+    assert.equal(json.status ?? json.code, 1, JSON.stringify(json));
+    return json.data ?? json;
+  };
+  const save = async path => {
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/v1/' + path) && response.request().method() === 'POST');
+    await button('保存').click();
+    const result = await (await pending).json();
+    assert.equal(result.status, 1, JSON.stringify(result));
+    return result;
+  };
+  const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  async function password(username, secret) {
+    await page.goto(panel + '/');
+    await page.locator('#auth-username').fill(username);
+    await page.locator('#auth-password').fill(secret);
+    await page.locator('button[type=submit]').click();
+    await button('退出登录').waitFor();
+  }
+
+  await password('admin', 'console-fixture');
+
+  // Only this browser sees update availability and the simulated restart.
+  let updateAttempts = 0;
+  let polls = 0;
+  let upgraded = false;
+  await page.route('**/auth/page/index/index?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.allow_server_update = true;
+    body.data.server_update_available = updateAttempts > 0;
+    body.data.data.version = upgraded ? 'review-new' : 'review-old';
+    await route.fulfill({ response, json: body });
+  });
+  await page.route('**/api/v1/index/updateserver', async route => {
+    updateAttempts++;
+    const msg = updateAttempts === 1 ? 'server is already the latest version' : 'server updated, restarting';
+    await route.fulfill({ json: { status: 1, msg } });
+  });
+  await page.route('**/api/v1/index/stats', async route => {
+    polls++;
+    if (polls === 1) { await route.abort(); return; }
+    upgraded = true;
+    await route.fulfill({ json: { code: 1, data: { version: 'review-new' } } });
+  });
+  await page.reload();
+  await button('检查更新').click();
+  await button('更新服务端').click();
+  const reload = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+  await button('等待服务重启').waitFor();
+  await reload;
+  await page.getByText('review-new', { exact: true }).waitFor();
+  assert.equal(updateAttempts, 2);
+  assert.equal(polls, 2);
+  await page.unroute('**/auth/page/index/index?*');
+  await page.unroute('**/api/v1/index/updateserver');
+  await page.unroute('**/api/v1/index/stats');
+
+  const original = '2035-03-04T12:30:17.123456789Z';
+  const { id: client } = await api('client/add', {
+    remark: 'review-client', time_limit: original, register_key: 'review-registration', register_max_hours: '2',
+    web_username: 'review-user', web_password: 'review-password', config_conn_allow: '1',
+  });
+  const { id: tunnel } = await api('index/add', {
+    client_id: String(client), type: 'tcp', port: '0', target: '127.0.0.1:8080', time_limit: original, compress: 'snappy',
+  });
+  const hostname = 'routes-review.example';
+  const { id: host } = await api('index/addhost', {
+    client_id: String(client), host: hostname, scheme: 'http', location: '= /status', target: '127.0.0.1:8080', time_limit: original, compress: 'zstd',
+  });
+
+  for (const [name, id, read, edit, oldCompression, newCompression] of [
+    ['客户端', client, 'client/getclient', 'client/edit'],
+    ['隧道', tunnel, 'index/getonetunnel', 'index/edit', 'snappy', 'zstd'],
+    ['域名代理', host, 'index/gethost', 'index/edithost', 'zstd', 'off'],
+  ]) {
+    await nav(name);
+    await row(id).getByRole('button', { name: '编辑', exact: true }).click();
+    await button('展开高级设置').click();
+    assert.equal(await input('time_limit').inputValue(), '2035-03-04T20:30:17');
+    await input('remark').fill(`review-remark-${id}`);
+    if (oldCompression) {
+      assert.deepEqual(await input('compress').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'snappy', 'zstd', 'off']);
+      assert.equal(await input('compress').inputValue(), oldCompression);
+      await input('compress').selectOption(newCompression);
+    }
+    if (name === '客户端') {
+      assert.equal(await input('config_conn_allow').inputValue(), '1');
+      assert.equal(await input('shaping').count(), 0);
+      const link = await dialog().getByRole('link', { name: '登记链接', exact: true }).getAttribute('href');
+      assert.equal(link, '/manage/ip/register?key=review-registration');
+      const registration = await page.context().newPage();
+      await registration.goto(new URL(link, panel).href);
+      assert.equal(await registration.locator('[name=key]').inputValue(), 'review-registration');
+      assert.equal(await registration.locator('[name=hours]').inputValue(), '0');
+      const submitted = registration.waitForResponse(response => response.url().endsWith('/ip/register') && response.request().method() === 'POST');
+      await registration.getByRole('button', { name: '登记访问 IP', exact: true }).click();
+      const result = await (await submitted).json();
+      assert.equal(result.status, 1, JSON.stringify(result));
+      assert(Math.abs(new Date(result.until).getTime() - Date.now() - 7200_000) < 30_000, result.until);
+      await registration.close();
+    }
+    if (name === '域名代理') {
+      assert.equal(await input('cert_mode').count(), 0);
+      await input('scheme').selectOption('all');
+      await input('cert_mode').selectOption('auto');
+      assert.equal(await input('cert_file').count(), 0);
+      await input('https_mode').selectOption('passthrough');
+      assert.equal(await input('cert_mode').count(), 0);
+      await input('https_mode').selectOption('offload');
+      assert.equal(await input('cert_mode').inputValue(), 'auto');
+      await input('cert_mode').selectOption('default');
+      await input('scheme').selectOption('http');
+      await input('scheme').selectOption('all');
+      await input('https_mode').selectOption('proxy');
+      await input('scheme').selectOption('http');
+    }
+    await save(edit);
+    const stored = await api(read, { id });
+    assert.equal(stored.Flow.TimeLimit, original);
+    if (newCompression) assert.equal(stored.Compress, newCompression);
+  }
+
+  await nav('客户端');
+  await button('新增').click();
+  await button('展开高级设置').click();
+  assert.equal(await input('config_conn_allow').inputValue(), '1');
+  assert.equal(await input('crypt').inputValue(), '1');
+  await close();
+  await row(client).getByRole('button', { name: '编辑', exact: true }).click();
+  await button('展开高级设置').click();
+  await input('time_limit').fill('2036-01-01T20:00');
+  await input('config_conn_allow').selectOption('0');
+  await save('client/edit');
+  assert.equal((await api('client/getclient', { id: client })).Flow.TimeLimit, '2036-01-01T20:00:00+08:00');
+  await row(client).getByRole('button', { name: '编辑', exact: true }).click();
+  await button('展开高级设置').click();
+  assert.equal(await input('config_conn_allow').inputValue(), '0');
+  await input('time_limit').fill('');
+  await save('client/edit');
+  const cleared = await api('client/getclient', { id: client });
+  assert.equal(cleared.Flow.TimeLimit, '0001-01-01T00:00:00Z');
+  assert.equal(cleared.ConfigConnAllow, false);
+  await row(client).getByRole('button', { name: '复制验证密钥', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.copiedNPSValue), cleared.VerifyKey);
+
+  await row(client).getByRole('button', { name: '连接命令', exact: true }).click();
+  const carrier = dialog().locator('select[name=carrier]');
+  await carrier.selectOption('tcp');
+  assert.equal(await dialog().getByText('HTTP 版本', { exact: true }).count(), 0);
+  await carrier.selectOption('https');
+  const versions = dialog().getByRole('group', { name: 'HTTP 版本', exact: true });
+  await versions.getByLabel('h3', { exact: true }).check();
+  await versions.getByLabel('h2', { exact: true }).check();
+  assert.equal(await versions.locator('output').textContent(), 'h3 → h2');
+  assert.deepEqual(await dialog().locator('select[name=dirs] option').evaluateAll(options => options.map(option => option.value)), ['']);
+  await dialog().getByRole('button', { name: '新增路径', exact: true }).click();
+  assert.equal(await carrier.count(), 2);
+  await dialog().getByRole('button', { name: '新增本地访问', exact: true }).click();
+  await dialog().locator('select[name=access_type]').selectOption('socks5');
+  assert.equal(await dialog().getByLabel('目标地址', { exact: true }).count(), 0);
+  await dialog().getByRole('button', { name: '添加代理账号', exact: true }).click();
+  await dialog().getByLabel('用户名', { exact: true }).fill('example-user');
+  assert.equal(await dialog().getByRole('group', { name: '代理账号', exact: true }).getByLabel('用户名').inputValue(), 'example-user');
+  await close();
+
+  // Simulate one specific failed start and prove that the UI continues.
+  const starts = [];
+  await page.route('**/api/v1/index/gettunnel?*', route => route.fulfill({ json: { total: 4, rows: [
+    { Id: 1001, Remark: 'already running', Mode: 'tcp', RunStatus: true, Status: true },
+    { Id: 1002, Remark: 'failure', Mode: 'tcp', RunStatus: false, Status: false },
+    { Id: 1003, Remark: 'success', Mode: 'tcp', RunStatus: false, Status: false },
+    { Id: 1004, Remark: 'read-only', Mode: 'service', NoStore: true },
+  ] } }));
+  await page.route('**/api/v1/index/start', route => {
+    const id = Number(new URLSearchParams(route.request().postData()).get('id'));
+    starts.push(id);
+    return route.fulfill({ json: id === 1002 ? { status: 0, msg: 'fixture failure' } : { status: 1 } });
+  });
+  await nav('隧道');
+  await row(1001).waitFor();
+  assert(await row(1004).getByRole('checkbox').isDisabled());
+  await page.getByRole('checkbox', { name: '选择全部' }).check();
+  await page.locator('.bulk-bar').getByRole('button', { name: '启动', exact: true }).click();
+  await button('确认').click();
+  const result = page.locator('.toast.error').filter({ hasText: '#1002' });
+  await result.waitFor();
+  assert.match(await result.textContent(), /成功 1 · 失败 1 · 跳过 1/);
+  assert.deepEqual(starts, [1002, 1003]);
+  const stops = [];
+  await page.route('**/api/v1/index/stop', route => {
+    stops.push(Number(new URLSearchParams(route.request().postData()).get('id')));
+    return route.fulfill({ json: { status: 1 } });
+  });
+  await page.getByRole('checkbox', { name: '选择全部' }).check();
+  await page.locator('.bulk-bar').getByRole('button', { name: '停止', exact: true }).click();
+  await button('确认').click();
+  await page.getByText('成功 1 · 失败 0 · 跳过 2', { exact: true }).waitFor();
+  assert.deepEqual(stops, [1001]);
+  await page.unroute('**/api/v1/index/gettunnel?*');
+  await page.unroute('**/api/v1/index/start');
+  await page.unroute('**/api/v1/index/stop');
+
+  const { id: regex } = await api('index/addhost', {
+    client_id: String(client), host: hostname, scheme: 'http', location: '~ ^/.*', target: '127.0.0.1:9090',
+  });
+  await nav('域名代理');
+  await row(regex).waitFor();
+  const site = page.locator('.site-heading').filter({ hasText: hostname });
+  assert.equal(await site.getByRole('link', { name: '打开站点' }).getAttribute('href'), `http://${hostname}:18080/`);
+  assert.equal(await row(host).getByRole('link', { name: '打开路由' }).getAttribute('href'), `http://${hostname}:18080/status`);
+  await site.getByRole('button', { name: '添加该站点路由' }).click();
+  assert.equal(await input('host').inputValue(), hostname);
+  assert.equal(await input('scheme').inputValue(), 'http');
+  await page.getByLabel('搜索客户端').fill('review-remark-');
+  await input('client_id').selectOption(String(client));
+  await input('target').fill('127.0.0.1:9191');
+  await button('展开高级设置').click();
+  await page.getByLabel('匹配方式').selectOption('regex');
+  await dialog().getByLabel('匹配路径', { exact: true }).fill('^/review$');
+  await dialog().getByLabel('预览路径', { exact: true }).fill('/review');
+  await dialog().getByText('先匹配了另一条正则规则', { exact: false }).waitFor();
+  const saved = await save('index/addhost');
+  await button('前移到冲突规则之前').click();
+  await dialog().waitFor({ state: 'detached' });
+  const hit = () => api('index/hostmatch', { host: hostname, scheme: 'http', path: '/review' });
+  assert.equal((await hit()).winner.id, saved.id);
+  const source = row(saved.id).getByRole('button', { name: '拖动排序' });
+  const target = row(regex).getByRole('button', { name: '拖动排序' });
+  await source.hover();
+  let moved = page.waitForResponse(response => response.url().endsWith('/api/v1/index/hostmove'));
+  await page.mouse.down();
+  await target.hover();
+  await target.hover();
+  await page.mouse.up();
+  await moved;
+  assert.equal((await hit()).winner.id, regex);
+  moved = page.waitForResponse(response => response.url().endsWith('/api/v1/index/hostmove'));
+  await row(saved.id).getByRole('button', { name: '上移', exact: true }).click();
+  await moved;
+  assert.equal((await hit()).winner.id, saved.id);
+
+  const child = 'child.routes-review.example';
+  const { id: parent } = await api('index/addhost', {
+    client_id: String(client), host: '*.routes-review.example', scheme: 'http', location: '~ ^/inherited/(.*)$',
+    target: '127.0.0.1:9192', path_rewrite: '/upstream/$1', subtree: '1',
+  });
+  const { id: childRoute } = await api('index/addhost', {
+    client_id: String(client), host: child, scheme: 'http', location: '/local/', target: '127.0.0.1:9193',
+  });
+  await button('刷新').click();
+  await row(childRoute).getByRole('button', { name: '路由', exact: true }).click();
+  await dialog().getByLabel('路径', { exact: true }).fill('/inherited/checked');
+  await dialog().getByRole('button', { name: '测试', exact: true }).click();
+  await dialog().getByText('/upstream/checked', { exact: true }).waitFor();
+  const table = dialog().locator('details').filter({ has: page.locator('summary').filter({ hasText: '生效顺序' }) });
+  await table.getByRole('button', { name: '排除继承', exact: true }).click();
+  await dialog().locator('summary').filter({ hasText: '排除的条目' }).click();
+  await dialog().getByRole('button', { name: '恢复继承', exact: true }).click();
+  await dialog().getByText('/upstream/checked', { exact: true }).waitFor();
+  await table.getByRole('button', { name: '在本站点覆盖', exact: true }).click();
+  assert.equal(await input('host').inputValue(), child);
+  await button('展开高级设置').click();
+  assert.equal(await dialog().getByLabel('匹配路径', { exact: true }).inputValue(), '^/inherited/(.*)$');
+  await close();
+  await row(childRoute).getByRole('button', { name: '路由', exact: true }).click();
+  await table.getByRole('row').filter({ hasText: '*.routes-review.example' }).getByRole('button', { name: '定位规则', exact: true }).click();
+  await page.waitForFunction(id => document.activeElement?.id === `resource-${id}`, parent);
+
+  await api('index/addhost', {
+    client_id: String(client), host: child, scheme: 'https', location: '/cert-source/', target: '127.0.0.1:9194',
+    cert_file: 'fixture-cert.pem', key_file: 'fixture-key.pem',
+  });
+  await row(childRoute).getByRole('button', { name: '编辑', exact: true }).click();
+  await input('scheme').selectOption('all');
+  await button('展开高级设置').click();
+  await dialog().getByRole('button', { name: '复用证书', exact: true }).click();
+  assert.equal(await input('cert_mode').inputValue(), 'upload');
+  assert.equal(await input('cert_file').inputValue(), 'fixture-cert.pem');
+  assert.equal(await input('key_file').inputValue(), 'fixture-key.pem');
+  await save('index/edithost');
+  assert.equal((await api('index/gethost', { id: childRoute })).CertFile, 'fixture-cert.pem');
+
+  await button('退出登录').click();
+  await page.locator('#auth-username').waitFor();
+  await password('review-user', 'review-password');
+  await nav('客户端');
+  await row(client).waitFor();
+  for (const label of ['停用', '启用', '删除', '测试可见客户端', '全部重置流量']) assert.equal(await button(label).count(), 0, label);
+  assert.equal(await row(client).getByRole('checkbox').count(), 0);
+  await row(client).getByRole('button', { name: '编辑', exact: true }).click();
+  await input('remark').fill('review by owner');
+  await save('client/edit');
+  assert.equal((await page.request.get(panel + '/api/v1/global/export')).status(), 403);
+  await page.context().close();
+  console.log('passed: expiry and compression round trips; IP link and maximum duration; role and launch controls; clipboard fallback; batch continuation; native inheritance, override and reordering; update restart simulation');
+}

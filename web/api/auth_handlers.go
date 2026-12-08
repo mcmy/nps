@@ -89,6 +89,7 @@ func (a *App) bootstrapPayloadWithShellAssets(c Context, shellAssets ui.Manageme
 			AllowUserChangeUsername: cfg.Feature.AllowUserChangeUsername,
 			SystemInfoDisplay:       cfg.Feature.SystemInfoDisplay,
 			OpenCaptcha:             cfg.Feature.OpenCaptcha,
+			ShapingEnabled:          info.ShapingConfigured,
 		},
 		Security: BootstrapSecurity{
 			SecureMode: cfg.Security.SecureMode,

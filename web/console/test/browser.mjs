@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { verifyPasskeys } from './passkey.mjs';
 import { verifyLegacy, verifyWorkspace } from './workspace.mjs';
+import { verifyModernReview } from './review.mjs';
 
 const binary = process.argv[2];
 if (!binary) throw new Error('Usage: npm run test:browser -- /path/to/nps');
@@ -32,18 +33,19 @@ while (registrationPort === webPort || registrationPort === bridgePort) registra
 const panel = 'http://localhost:' + webPort + '/manage';
 const registration = 'http://localhost:' + registrationPort;
 const config = join(fixture, 'conf', 'nps.conf');
-const settings = [
+const settings = (mode, password = 'console-fixture') => [
   'web_ip=127.0.0.1', 'web_port=' + webPort, 'web_base_url=/manage',
-  'web_username=admin', 'web_password=console-fixture',
+  'web_username=admin', 'web_password=' + password,
   'allow_user_login=true', 'allow_user_register=true', 'allow_user_vkey_login=true',
   'open_captcha=false', 'force_pow=true', 'pow_bits=4', 'bridge_ip=127.0.0.1', 'bridge_port=' + bridgePort,
-  'http_proxy_port=0', 'https_proxy_port=0', 'login_ban_time=0',
+  'http_proxy_port=0', 'https_proxy_port=0', 'http_proxy_access_port=18080', 'login_ban_time=0', 'allow_time_limit=true',
   'ip_register_ip=127.0.0.1', 'ip_register_port=' + registrationPort,
+  'web_ui=' + mode, '',
 ].join('\n');
 
 async function start(mode) {
-  await writeFile(config, settings + '\nweb_ui=' + mode + '\n', { mode: 0o600 });
-  const server = spawn(resolve(binary), ['-c', config, '-disable_remote_update'], { env: { ...process.env, GIN_MODE: 'test' }, stdio: ['ignore', 'ignore', 'inherit'] });
+  await writeFile(config, settings(mode), { mode: 0o600 });
+  const server = spawn(resolve(binary), ['-c', config, '-disable_remote_update'], { env: { ...process.env, GIN_MODE: 'test', TZ: 'Asia/Shanghai' }, stdio: ['ignore', 'ignore', 'inherit'] });
   const done = once(server, 'exit');
   try {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -61,6 +63,7 @@ async function start(mode) {
     throw new Error('The fixture server did not start');
   } catch (error) {
     server.kill('SIGTERM');
+    await done;
     throw error;
   }
 }
@@ -78,12 +81,19 @@ try {
   assert.equal((await visitor.request.get(registration + '/static/js/language.js')).status(), 404);
   await visitor.context().close();
   const resources = await verifyWorkspace(browser, panel);
+  await verifyModernReview(browser, panel);
   const switchMode = async mode => {
     await stop();
     stop = undefined;
     stop = await start(mode);
   };
-  await verifyPasskeys(browser, panel, switchMode);
+  await verifyPasskeys(browser, panel, switchMode, async (request, password) => {
+    await writeFile(config, settings('modern', password), { mode: 0o600 });
+    const response = await request.post(panel + '/api/v1/global/reload');
+    const result = await response.json();
+    assert.equal(result.status, 1, JSON.stringify(result));
+    assert(result.report.applied.includes('web_password'), JSON.stringify(result));
+  });
   await switchMode('legacy');
   const response = await fetch(panel + '/', { redirect: 'manual' });
   assert.equal(response.status, 302);

@@ -21,6 +21,7 @@ export const resourceSpecs: Record<ResourceSpec['resource'], ResourceSpec> = {
     resource: 'clients', title: '客户端', description: '管理接入节点、认证和资源配额',
     columns: [
       { key: 'id', label: 'ID', kind: 'id' }, { key: 'remark', label: '备注', kind: 'title' },
+      { key: 'status', label: '启用状态', kind: 'online' },
       { key: 'is_connect', label: '连接', kind: 'online' }, { key: 'addr', label: '地址', kind: 'mono' },
       { key: 'now_conn', label: '连接数', kind: 'number' }, { key: 'total_now_rate_total_bps', label: '实时速率', kind: 'bytes' },
       { key: 'total_bytes', label: '累计流量', kind: 'bytes' }, { key: 'expire_at', label: '到期', kind: 'time' },
@@ -41,6 +42,7 @@ export const resourceSpecs: Record<ResourceSpec['resource'], ResourceSpec> = {
     columns: [
       { key: 'id', label: 'ID', kind: 'id' }, { key: 'host', label: '域名', kind: 'title' },
       { key: 'scheme', label: '协议', kind: 'mode' }, { key: 'client_id', label: '客户端', kind: 'client' },
+      { key: 'location', label: '匹配路径', kind: 'mono' },
       { key: 'target', label: '目标', kind: 'mono' }, { key: 'is_close', label: '状态', kind: 'inverseOnline' },
       { key: 'now_rate_total_bps', label: '实时速率', kind: 'bytes' }, { key: 'service_total_bytes', label: '累计流量', kind: 'bytes' },
     ],

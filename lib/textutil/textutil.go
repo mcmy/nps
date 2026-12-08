@@ -36,6 +36,9 @@ func GetTimeNoErrByStr(str string) time.Time {
 		}
 		return time.Unix(timestamp, 0)
 	}
+	if t, err := time.Parse(time.RFC3339Nano, str); err == nil {
+		return t
+	}
 	t, err := dateparse.ParseLocal(str)
 	if err == nil {
 		return t

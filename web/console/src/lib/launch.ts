@@ -11,6 +11,15 @@ type LaunchCore = {
   serverDocker: (image: string) => string;
   newPath: (carrier: string) => AnyRecord;
   newAccess: (context: AnyRecord) => AnyRecord;
+  list: (value: unknown) => string[];
+  isHTTP: (carrier: string) => boolean;
+  usesALPN: (carrier: string) => boolean;
+  httpOptions: (carrier: string) => string[];
+  kindOptions: (carrier: string) => string[];
+  proxyType: (type: string) => boolean;
+  accountType: (type: string) => boolean;
+  listenIP: (access: AnyRecord) => string;
+  effective: (path: AnyRecord, context: AnyRecord) => AnyRecord;
 };
 
 let loaded: Promise<LaunchCore> | undefined;

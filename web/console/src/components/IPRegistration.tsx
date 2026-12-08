@@ -33,7 +33,7 @@ export default function IPRegistration({ discovery, onClose, loginURL }: { disco
     <h1>{t('登记访问 IP')}</h1>
     <form className="form-grid" onSubmit={submit}>
       <label className="field full">{t('登记密钥')}<input name="key" type="password" defaultValue={key} required /></label>
-      <label className="field full">{t('有效时长')}<select name="hours" defaultValue="2">{[1, 2, 4, 8, 12, 24, 48, 72, 168, 720].map(hours => <option key={hours} value={hours}>{hours} h</option>)}</select></label>
+      <label className="field full">{t('有效时长')}<select name="hours" defaultValue="0"><option value="0">{t('密钥允许的最长时长')}</option>{[1, 2, 4, 8, 12, 24, 72, 168, 720].map(hours => <option key={hours} value={hours}>{hours < 24 ? `${hours} h` : `${hours / 24} d`}</option>)}</select></label>
       {captcha && <div className="field full"><label htmlFor="register-captcha">{t('图形验证码')}</label>
         <div className="captcha-row"><input type="hidden" name="captcha_id" value={captcha.id} />
           <input id="register-captcha" name="captcha" required />
