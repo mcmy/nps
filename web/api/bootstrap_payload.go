@@ -81,6 +81,7 @@ type BootstrapRoutes struct {
 	GetCert           string `json:"get_cert"`
 	Login             string `json:"login"`
 	Logout            string `json:"logout"`
+	Passkeys          string `json:"passkeys,omitempty"`
 }
 
 type BootstrapUI struct {

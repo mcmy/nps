@@ -142,6 +142,7 @@
 | 键 | 默认值 | 取值和作用 | 生效 |
 | --- | --- | --- | --- |
 | `open_captcha` | `false`（示例文件 `true`） | 登录页是否要求验证码 | 立即 |
+| `passkey_origin` | 空 | Passkey 的公开来源。HTTPS 由反向代理终止时设置为浏览器看到的协议、主机和可选端口，例如 `https://nps.example.com:8443`。省略路径及末尾斜杠，包含 `web_base_url` 的部署也一样。留空支持直连 HTTPS 和 HTTP localhost | 立即 |
 | `totp_secret` | 空 | 管理员的双因素认证密钥。设置后登录需要再输入 6 位动态码，接在密码后面，开启验证码时也可接在验证码后面。用 `nps -gen2fa` 生成密钥；用 `nps -get2fa=密钥` 查看当前动态码 | 立即 |
 | `auth_key` | 空 | [Web API](/reference/web-api.md) 的认证密钥，空为禁用 | 立即 |
 | `auth_crypt_key` | 空 | 用来加密“获取 authKey”结果的 AES 密钥（16 位），空为禁用 | 立即 |

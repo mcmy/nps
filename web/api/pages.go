@@ -75,6 +75,7 @@ func (a *App) buildPage(c Context, controller, action string) (PageSpec, *ui.Pag
 	if err != nil {
 		return PageSpec{}, nil, errPageNotFound
 	}
+	result.Data["passkey_management"] = a.Passkeys != nil && sessionString(c, passkeyAccountKey) != ""
 	return spec, newManagedSpecPage(spec, result.Data), nil
 }
 
@@ -108,6 +109,7 @@ func (a *App) buildLoginPage(c Context, spec PageSpec) (*ui.Page, error) {
 		data["login_delay"] = a.loginPolicy().Settings().LoginDelayMillis()
 		data["register_allow"] = cfg.Feature.AllowUserRegister
 		data["setup_required"] = webservice.AdminSetupRequired(cfg)
+		data["passkey_login"] = a.Passkeys != nil
 		data["public_key"], _ = a.Identity.RSAPublicKeyPEM()
 		return newStandaloneSpecPage(spec, data), nil
 	case "register":

@@ -1,4 +1,4 @@
-import { Ban, Cable, ChevronRight, CircleGauge, CircleHelp, Globe2, Languages, LogOut, Menu, Moon, Network, RefreshCw, ServerCog, Settings, Sun, type LucideIcon } from 'lucide-react';
+import { Ban, Cable, ChevronRight, CircleGauge, CircleHelp, Globe2, KeyRound, Languages, LogOut, Menu, Moon, Network, RefreshCw, ServerCog, Settings, Sun, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { actionMap, getDiscovery, request } from '../lib/api';
 import { resourceSpecs } from '../lib/resources';
@@ -7,12 +7,14 @@ import type { Discovery, PageKey } from '../lib/types';
 import AuthScreen from './AuthScreen';
 import Dashboard from './Dashboard';
 import { BanList, GlobalSettings } from './SettingsPage';
+import SecurityKeys from './SecurityKeys';
 import ResourcePage from './ResourcePage';
 import { Toasts, type ToastItem } from './Overlay';
 
 const pageInfo: Record<PageKey, { label: string; icon: LucideIcon }> = {
   dashboard: { label: '运行概览', icon: CircleGauge }, clients: { label: '客户端', icon: Cable }, tunnels: { label: '隧道', icon: Network },
   hosts: { label: '域名代理', icon: Globe2 }, settings: { label: '全局设置', icon: Settings },
+  security: { label: '安全密钥', icon: KeyRound },
   bans: { label: '封禁列表', icon: Ban },
 };
 
@@ -41,6 +43,7 @@ function AppContent() {
     if (discovery.routes.overview || discovery.routes.dashboard || discovery.routes.status) available.push('dashboard');
     if (actions.has('clients:list')) available.push('clients'); if (actions.has('tunnels:list')) available.push('tunnels'); if (actions.has('hosts:list')) available.push('hosts');
     if (discovery.pages.some(page => page.controller === 'global' && page.action === 'index')) available.push('settings'); if (actions.has('security_bans:list')) available.push('bans');
+    if (discovery.routes.passkeys) available.push('security');
     return available;
   }, [actions, discovery]);
   useEffect(() => { if (pages.length && !pages.includes(page)) navigate(pages[0]); }, [pages, page]);
@@ -75,6 +78,7 @@ function AppContent() {
 }
 
 function renderPage(page: PageKey, discovery: Discovery, actions: ReturnType<typeof actionMap>, notify: (message: string, type?: 'success' | 'error') => void) {
+  if (page === 'security') return <SecurityKeys base={discovery.app.web_base_url} notify={notify} />;
   if (page === 'dashboard') return <Dashboard discovery={discovery} notify={notify} />;
   if (page === 'settings') return <GlobalSettings discovery={discovery} />;
   if (page === 'bans') return <BanList actions={actions} notify={notify} />;

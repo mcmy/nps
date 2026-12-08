@@ -139,6 +139,9 @@ func (a *App) bootstrapPayloadWithShellAssets(c Context, shellAssets ui.Manageme
 		Request: c.Metadata(),
 	}
 	if a != nil {
+		if a.Passkeys != nil {
+			payload.Routes.Passkeys = joinBase(cfg.Web.BaseURL, "/api/v1/auth/passkeys")
+		}
 		if cert, err := a.Identity.RSAPublicKeyPEM(); err == nil {
 			payload.PublicKey = cert
 		}
@@ -174,9 +177,17 @@ func (a *App) GetCert(c Context) {
 
 func (a *App) Logout(c Context) {
 	logLogout(c, a.currentConfig())
+	a.clearLoginSession(c)
+	ajax(c, "logout success", 1)
+}
+
+func (a *App) clearLoginSession(c Context) {
+	if a.Passkeys != nil {
+		a.Passkeys.takeChallenge(c)
+		_ = c.DeleteSessionValue(passkeyAccountKey)
+	}
 	_ = clearSessionIdentity(c)
 	_ = c.DeleteSessionValue("login_nonce")
-	ajax(c, "logout success", 1)
 }
 
 func actorPrimaryClientID(actor *Actor) *int {

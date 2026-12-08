@@ -1,6 +1,7 @@
 import { Languages, LoaderCircle, Moon, Sun } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { loginForm, request, submitLogin } from '../lib/api';
+import { keyError, passkeyModule, passkeysAvailable } from '../lib/passkey';
 import { useI18n } from '../lib/i18n';
 import type { Discovery } from '../lib/types';
 
@@ -44,6 +45,16 @@ export default function AuthScreen({ discovery, theme, onThemeChange, onAuthenti
     } finally { setBusy(false); }
   }
 
+  async function signInWithPasskey() {
+    setBusy(true);
+    try {
+      const base = discovery.app.web_base_url;
+      await (await passkeyModule(base)).usePasskey(base, false);
+      onAuthenticated();
+    } catch (error) { notify(t(keyError(error)), 'error'); }
+    finally { setBusy(false); }
+  }
+
   return <main className="auth-screen"><div className="auth-tools"><button className="icon-btn" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')} title={language === 'zh' ? 'English' : '中文'} aria-label={t('切换语言')}><Languages /></button><button className="icon-btn" onClick={onThemeChange} title={t('切换主题')} aria-label={t('切换主题')}>{theme === 'light' ? <Moon /> : <Sun />}</button></div><section className="auth-panel"><div className="brand-lockup"><div className="brand-mark">N</div><div><div className="brand-name">{discovery.app.name || 'NPS'}</div></div></div>
     <h2>{t(view === 'login' ? '登录控制台' : '创建账号')}</h2><p>{t(view === 'login' ? '使用管理账号登录控制台' : '注册后将自动分配可用的客户端资源')}</p>
     <form onSubmit={submit} className="form-grid">
@@ -52,6 +63,8 @@ export default function AuthScreen({ discovery, theme, onThemeChange, onAuthenti
       <div className="field full"><button className="btn primary" style={{ width: '100%', minHeight: 42 }} disabled={busy || !meta} type="submit">{busy ? <><LoaderCircle className="boot-mark" style={{ width: 16, height: 16 }} />{t('处理中…')}</> : t(view === 'login' ? '登录' : '注册')}</button></div>
     </form>
     {discovery.features.allow_user_register && <button className="btn" style={{ width: '100%', marginTop: 10, borderColor: 'transparent', background: 'transparent' }} onClick={() => setView(view === 'login' ? 'register' : 'login')}>{t(view === 'login' ? '没有账号？立即注册' : '已有账号？返回登录')}</button>}
+    {view === 'login' && discovery.routes.passkeys && passkeysAvailable() &&
+      <button type="button" className="btn passkey-login" disabled={busy} onClick={() => void signInWithPasskey()}>{t('使用安全密钥登录')}</button>}
     <div className="auth-links">
       <a href={discovery.routes.ip_register}>{t('登记访问 IP')}</a>
       <a href={discovery.routes.login}>{t('旧版管理界面')}</a>

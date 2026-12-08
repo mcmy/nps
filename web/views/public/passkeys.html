@@ -1,0 +1,69 @@
+<section class="container-fluid py-3">
+    <h1 langtag="word-passkeys"></h1>
+    <p langtag="info-passkeyrequirements"></p>
+    <form id="passkeyRegister" class="form-inline mb-3" hidden>
+        <label for="passkeyName" class="mr-2" langtag="word-passkeyname"></label>
+        <input id="passkeyName" class="form-control mr-2" maxlength="40">
+        <button class="btn btn-primary" langtag="word-passkeyregister"></button>
+    </form>
+    <p id="passkeyStatus" role="status"></p>
+    <ul id="passkeyList" class="list-group"></ul>
+</section>
+<script type="module">
+    import { passkeyRequest, passkeysAvailable, usePasskey } from "{{.web_base_url}}/static/js/passkeys.js?v={{asset "js/passkeys.js"}}";
+    const base = "{{.web_base_url}}";
+    const form = document.getElementById("passkeyRegister");
+    const status = document.getElementById("passkeyStatus");
+    const nameField = document.getElementById("passkeyName");
+    const list = document.getElementById("passkeyList");
+
+    async function load() {
+        const { items } = await passkeyRequest(base, "list");
+        list.replaceChildren(...items.map(item => {
+            const row = document.createElement("li");
+            row.className = "list-group-item d-flex justify-content-between";
+            const name = document.createElement("span");
+            name.textContent = item.name + " · " + new Date(item.created_at).toLocaleString();
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "btn btn-outline-danger btn-sm";
+            remove.textContent = "×";
+            remove.setAttribute("aria-label", "Remove passkey " + item.name);
+            remove.addEventListener("click", async () => {
+                if (!confirm(remove.getAttribute("aria-label") + "?")) return;
+                remove.disabled = true;
+                status.textContent = "";
+                try {
+                    await passkeyRequest(base, "delete", { id: item.id });
+                    await load();
+                } catch (error) {
+                    status.textContent = error.message;
+                    remove.disabled = false;
+                }
+            });
+            row.append(name, remove);
+            return row;
+        }));
+    }
+
+    if (passkeysAvailable()) {
+        form.hidden = false;
+        load().catch(error => { status.textContent = error.message; });
+    }
+
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = form.querySelector("button");
+        button.disabled = true;
+        status.textContent = "";
+        try {
+            await usePasskey(base, true, nameField.value);
+            nameField.value = "";
+            await load();
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+</script>

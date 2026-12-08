@@ -66,6 +66,25 @@
                 </div>
                 {{end}}
                 <button id="loginBtn" class="btn btn-primary block full-width login-submit" langtag="word-login" onclick="if (this.form.reportValidity()) login()" type="submit"></button>
+                {{if .passkey_login}}
+                <button type="button" id="passkeyLogin" class="btn btn-outline-primary block full-width" hidden langtag="word-passkeylogin"></button>
+                <script type="module">
+                    import { passkeysAvailable, usePasskey } from "{{.web_base_url}}/static/js/passkeys.js?v={{asset "js/passkeys.js"}}";
+                    const button = document.getElementById("passkeyLogin");
+                    button.hidden = !passkeysAvailable();
+                    button.addEventListener("click", async () => {
+                        button.disabled = true;
+                        try {
+                            await usePasskey("{{.web_base_url}}", false);
+                            window.location.assign("{{.web_base_url}}/index/index");
+                        } catch (error) {
+                            showMsg(error.message, "error");
+                        } finally {
+                            button.disabled = false;
+                        }
+                    });
+                </script>
+                {{end}}
                 {{if eq true .register_allow}}
                 <p class="text-muted text-center login-hint">
                     <span langtag="info-noaccount"></span>

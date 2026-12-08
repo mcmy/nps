@@ -53,7 +53,7 @@
                     <div class="logo-element" langtag="application"></div>
                 </li>
                 <li class="{{if eq "index" .menu}}active{{end}}">
-                    <a href="{{.web_base_url}}/" class="d-flex align-items-center">
+                    <a href="{{.web_base_url}}/index/index" class="d-flex align-items-center">
                     <i class="fa fa-tachometer-alt fa-lg fa-fw"></i>
                     <span class="nav-label" langtag="word-dashboard"></span></a>
                 </li>
@@ -141,6 +141,9 @@
                             </span>
                         </div>
                     </li>
+                    {{if .passkey_management}}
+                    <li><a href="{{.web_base_url}}/security/passkeys"><i class="fa fa-key"></i><span langtag="word-passkeys"></span></a></li>
+                    {{end}}
                     <li>
                         <a href="{{.web_base_url}}/login/out" onclick="npsClearLocal(); return true;">
                             <i class="fa fa-sign-in-alt"></i><span langtag="word-logout"></span>

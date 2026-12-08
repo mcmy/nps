@@ -30,6 +30,13 @@ func Init(db *file.DbUtils, identity *crypt.Identity, runtime webservice.Runtime
 	if err := framework.InitSessionStore(cfg); err != nil {
 		return nil, fmt.Errorf("init session store: %w", err)
 	}
+	if db != nil {
+		passkeys, err := webapi.NewPasskeys(db, cfg.Web.InstanceKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("init passkeys: %w", err)
+		}
+		state.App.Passkeys = passkeys
+	}
 
 	engine := gin.New()
 	// The visitor address comes from webapi.VisitorIP; forwarding headers
@@ -53,6 +60,10 @@ func Init(db *file.DbUtils, identity *crypt.Identity, runtime webservice.Runtime
 	group.GET("/captcha/new", framework.CaptchaNewHandler(cfg.Web.BaseURL))
 	group.GET("/captcha/:id", framework.CaptchaImageHandler())
 	registerSessionRoutes(group, state)
+	if state.App.Passkeys != nil {
+		registerPasskeyRoutes(group, state)
+		group.GET("/security/passkeys", handle(state.App.PasskeyPage))
+	}
 	consolePath := filepath.Join(runenv.GetRunPath(), "web", "static", "console", "index.html")
 	console, err := os.ReadFile(consolePath)
 	modern := err == nil && !strings.EqualFold(strings.TrimSpace(cfg.Web.UI), "legacy")
