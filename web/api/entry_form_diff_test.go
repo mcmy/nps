@@ -73,9 +73,15 @@ func (r *diffRepo) GetClient(id int) (*model.Client, error) {
 	}
 	return nil, errors.New("no client")
 }
-func (r *diffRepo) CreateTunnel(t *model.Tunnel) error                     { r.tunnel = t; return nil }
-func (r *diffRepo) GetTunnel(int) (*model.Tunnel, error)                   { return r.tunnel, nil }
-func (r *diffRepo) SaveTunnel(t *model.Tunnel) error                       { r.tunnel = t; return nil }
+func (r *diffRepo) CreateTunnel(t *model.Tunnel) error   { r.tunnel = t; return nil }
+func (r *diffRepo) GetTunnel(int) (*model.Tunnel, error) { return r.tunnel, nil }
+func (r *diffRepo) SaveTunnel(t *model.Tunnel) error     { r.tunnel = t; return nil }
+func (r *diffRepo) SaveEditedTunnel(t *model.Tunnel, reset bool) error {
+	if reset {
+		t.Flow.ResetTraffic()
+	}
+	return r.SaveTunnel(t)
+}
 func (r *diffRepo) CreateHost(h *model.Host) error                         { r.host = h; return nil }
 func (r *diffRepo) GetHost(int) (*model.Host, error)                       { return r.host, nil }
 func (r *diffRepo) SaveHost(h *model.Host, _ string) error                 { r.host = h; return nil }
@@ -90,9 +96,12 @@ type diffRuntime struct{ webservice.Runtime }
 func (diffRuntime) GenerateTunnelPort(*model.Tunnel) int   { return 18080 }
 func (diffRuntime) TunnelPortAvailable(*model.Tunnel) bool { return true }
 func (diffRuntime) AddTunnel(*model.Tunnel) error          { return nil }
-func (diffRuntime) StopTunnel(int) error                   { return nil }
-func (diffRuntime) StartTunnel(int) error                  { return nil }
-func (diffRuntime) RemoveHostCache(int)                    {}
+func (diffRuntime) ReplaceTunnel(_, _ *model.Tunnel, commit func() error) error {
+	return commit()
+}
+func (diffRuntime) StopTunnel(int) error  { return nil }
+func (diffRuntime) StartTunnel(int) error { return nil }
+func (diffRuntime) RemoveHostCache(int)   {}
 
 func diffClient() *model.Client {
 	c := model.NewClient("vk", false, false)

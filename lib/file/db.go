@@ -231,6 +231,12 @@ func (s *DbUtils) NewTask(t *model.Tunnel) error {
 // is tracked separately and released when it changes. A rejected password
 // leaves the stored task and the password index unchanged.
 func (s *DbUtils) UpdateTask(t *model.Tunnel) error {
+	return s.UpdateTaskWithTrafficReset(t, false)
+}
+
+// UpdateTaskWithTrafficReset resets the accepted task's shared counters
+// before writing its updated settings. A rejected change leaves them intact.
+func (s *DbUtils) UpdateTaskWithTrafficReset(t *model.Tunnel, reset bool) error {
 	if err := s.JsonDb.taskPasswords.reserve(t, !t.NoStore); err != nil {
 		return err
 	}
@@ -240,6 +246,9 @@ func (s *DbUtils) UpdateTask(t *model.Tunnel) error {
 		}
 	}
 	normalizeTask(t)
+	if reset {
+		t.Flow.ResetTraffic()
+	}
 	s.JsonDb.Tasks.Store(t.Id, t)
 	s.JsonDb.indexTunnel(t.Id)
 	logStoreError(s.JsonDb.StoreTasksToJsonFile())

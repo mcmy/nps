@@ -18,6 +18,7 @@ type TunnelModeServer struct {
 	process           process
 	address           string
 	listener          net.Listener
+	udp               net.PacketConn
 	socks5            *socks5.Server
 	httpProxy         *httpproxy.Server
 	activeConnections netx.ConnGroup
@@ -35,18 +36,32 @@ func NewTunnelModeServer(process process, bridge NetBridge, task *model.Tunnel, 
 	return s
 }
 
-// Bind opens the TCP listener and, for SOCKS5, the UDP associate socket.
-func (s *TunnelModeServer) Bind() error {
+func (s *TunnelModeServer) PrepareBind() error {
+	address := net.JoinHostPort(s.Task.ListenIP(), strconv.Itoa(s.Task.Port))
+	udpAddress := ""
+	if s.usesSocks5UDP() {
+		udpAddress = address
+	}
+	return s.prepareBind(address, udpAddress)
+}
+
+func (s *TunnelModeServer) RestoreBind(tcp, udp net.Addr) error {
+	udpAddress := ""
+	if udp != nil {
+		udpAddress = udp.String()
+	}
+	return s.prepareBind(tcp.String(), udpAddress)
+}
+
+func (s *TunnelModeServer) prepareBind(tcpAddress, udpAddress string) error {
 	return s.BindLocked(func() error {
 		if s.listener != nil {
 			return nil
 		}
-		s.address = net.JoinHostPort(s.Task.ListenIP(), strconv.Itoa(s.Task.Port))
-
 		var udp net.PacketConn
-		if s.usesSocks5UDP() {
+		if udpAddress != "" {
 			var err error
-			if udp, err = listenSocks5UDP(s.Bridge, s.Task, s.address); err != nil {
+			if udp, err = conn.NewUdpConnByAddr(udpAddress); err != nil {
 				return err
 			}
 		}
@@ -54,17 +69,44 @@ func (s *TunnelModeServer) Bind() error {
 		if mode := s.Task.View().Mode; mode == "tcpTrans" || mode == "p2pt" {
 			listen = listenTransparent
 		}
-		listener, err := listen(s.address)
+		listener, err := listen(tcpAddress)
 		if err != nil {
 			if udp != nil {
 				_ = udp.Close()
 			}
 			return err
 		}
-		s.socks5.UDPSocket = udp
+		s.udp = udp
 		s.listener = listener
+		s.address = tcpAddress
 		return nil
 	})
+}
+
+// Bind opens the sockets and connects them to this tunnel's rate and ACL state.
+func (s *TunnelModeServer) Bind() error {
+	if err := s.PrepareBind(); err != nil {
+		return err
+	}
+	return s.BindLocked(func() error {
+		if s.udp != nil && s.socks5.UDPSocket == nil {
+			s.socks5.UDPSocket = socks5PacketConn(s.Bridge, s.Task, s.udp)
+		}
+		return nil
+	})
+}
+
+func (s *TunnelModeServer) ListenAddrs() (tcp, udp net.Addr) {
+	_ = s.BindLocked(func() error {
+		if s.listener != nil {
+			tcp = s.listener.Addr()
+		}
+		if s.udp != nil {
+			udp = s.udp.LocalAddr()
+		}
+		return nil
+	})
+	return tcp, udp
 }
 
 func (s *TunnelModeServer) Start() error {
@@ -79,9 +121,16 @@ func (s *TunnelModeServer) Start() error {
 
 func (s *TunnelModeServer) Close() error {
 	var listener net.Listener
+	var unassignedUDP net.PacketConn
 	s.MarkClosed(func() {
 		listener = s.listener
+		if s.socks5.UDPSocket == nil {
+			unassignedUDP = s.udp
+		}
 	})
+	if unassignedUDP != nil {
+		_ = unassignedUDP.Close()
+	}
 	_ = s.activeConnections.Close()
 	_ = s.socks5.Close()
 	_ = s.httpProxy.Close()

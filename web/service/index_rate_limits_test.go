@@ -33,6 +33,12 @@ func (r *rateLimitRepository) SaveTunnel(v *model.Tunnel) error {
 	r.tunnelSaves++
 	return nil
 }
+func (r *rateLimitRepository) SaveEditedTunnel(v *model.Tunnel, reset bool) error {
+	if reset {
+		v.Flow.ResetTraffic()
+	}
+	return r.SaveTunnel(v)
+}
 func (r *rateLimitRepository) SaveHost(v *model.Host, _ string) error {
 	r.host = v
 	r.hostSaves++

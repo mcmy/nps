@@ -93,7 +93,8 @@ type ShapingStatusFunc func() (kind string, st shapebundle.Status)
 type Server struct {
 	db         *file.DbUtils
 	bridge     *bridge.Bridge
-	tasks      sync.Map // task id -> proxy.Service, or nil for a task without a listener
+	tasks      sync.Map   // task id -> proxy.Service, or nil for a task without a listener
+	tunnelMu   sync.Mutex // serializes listener and status transitions
 	hostCache  *httpproxy.Plans
 	transports bridge.Transports
 	ports      ports.Allowed
@@ -305,6 +306,8 @@ func (s *Server) goWork(name string, fn func(ctx context.Context)) bool {
 
 // closeTasks stops every running task.
 func (s *Server) closeTasks() {
+	s.tunnelMu.Lock()
+	defer s.tunnelMu.Unlock()
 	s.tasks.Range(func(key, value any) bool {
 		s.tasks.CompareAndDelete(key, value)
 		if svr, ok := value.(proxy.Service); ok {
@@ -511,10 +514,16 @@ func (s *Server) newMode(c *model.Tunnel) proxy.Service {
 
 // StopTunnel stops task id and marks it stopped in the store.
 func (s *Server) StopTunnel(id int) error {
+	s.tunnelMu.Lock()
+	defer s.tunnelMu.Unlock()
+	return s.stopTunnel(id)
+}
+
+func (s *Server) stopTunnel(id int) error {
 	if t, err := s.db.GetTask(id); err != nil {
 		return err
 	} else {
-		t.Status = false
+		t.Modify(func(t *model.Tunnel) { t.Status = false })
 		_ = s.db.UpdateTask(t)
 		s.bridge.RevokeSecretTunnel(id)
 		v, ok := s.tasks.Load(id)
@@ -539,80 +548,118 @@ func (s *Server) StopTunnel(id int) error {
 // before AddTunnel returns, so address errors are reported to the caller and
 // a later StopTunnel always finds the running instance.
 func (s *Server) AddTunnel(t *model.Tunnel) error {
-	select {
-	case <-s.scope.Done():
+	s.tunnelMu.Lock()
+	defer s.tunnelMu.Unlock()
+	return s.addTunnel(t)
+}
+
+func (s *Server) addTunnel(t *model.Tunnel) error {
+	if s.scope.Context().Err() != nil {
 		return ErrClosed
-	default:
-	}
-	mode := t.View().Mode
-	if mode == "secret" {
-		// The bridge serves secret tasks; grants resolved under the
-		// task's earlier settings end.
-		s.bridge.RevokeSecretTunnel(t.Id)
-		s.tasks.Store(t.Id, nil)
-		slogx.Emit(context.Background(), log, &logevent.TunnelStarted, "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t))
-		return nil
 	}
 	if t.IsVirtualBackend() {
-		// A virtual backend is what a client's session reports and listens
-		// nowhere, whatever port the record carries; a tunnel to it is a tcp
-		// tunnel with the target service://<id>.
-		log.Debug("virtual backend not started: it has no listener", "tunnel", t.Id, "client", clientID(t))
+		// A virtual backend is reported by the client. It never binds a port.
 		return nil
 	}
-	if b := s.ports.TestTunnelPort(t); !b && mode != "httpHostServer" {
-		slogx.Emit(context.Background(), log, &logevent.ListenFailed, "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t), "port", t.Port, "reason", "in_use")
-		return errors.New("the port open error")
+	if err := s.checkTunnelPort(t); err != nil {
+		return rejectedTunnelBind(t, err)
+	}
+	svr, err := s.prepareTunnelListener(t)
+	if err != nil {
+		return rejectedTunnelBind(t, err)
+	}
+	return s.serveTunnel(t, svr, nil)
+}
+
+func (s *Server) prepareTunnelListener(t *model.Tunnel) (proxy.Service, error) {
+	if t.View().Mode == "secret" {
+		return nil, nil
 	}
 	svr := s.newMode(t)
 	if svr == nil {
 		err := errors.New("the mode is not correct")
-		log.Error("tunnel not started", "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t), "mode", mode, "err", err)
-		return err
+		log.Error("tunnel not started", "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t), "mode", t.View().Mode, "err", err)
+		return nil, err
 	}
-	b, binds := svr.(proxy.Binder)
-	if binds {
-		if err := b.Bind(); err != nil {
-			slogx.Emit(context.Background(), log, &logevent.ListenFailed, "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t), "listen", tunnelListen(t), "reason", logevent.NetReason(err), "err", err)
+	if b, ok := svr.(proxy.PreparedBinder); ok {
+		if err := b.PrepareBind(); err != nil {
+			_ = svr.Close()
+			return nil, err
+		}
+	}
+	return svr, nil
+}
+
+// serveTunnel registers the worker before commit so that a server shutdown
+// cannot reject the worker after we accept the configuration.
+func (s *Server) serveTunnel(t *model.Tunnel, svr proxy.Service, commit func() error) error {
+	mode := t.View().Mode
+	_, binds := svr.(proxy.PreparedBinder)
+	var start chan bool
+	if svr != nil {
+		start = make(chan bool, 1)
+		defer close(start)
+		labels := pprof.Labels("task", strconv.Itoa(t.Id), "mode", mode, "client", strconv.Itoa(clientID(t)))
+		if !s.goWork("task "+strconv.Itoa(t.Id), func(ctx context.Context) {
+			if <-start {
+				pprof.Do(ctx, labels, func(context.Context) {
+					s.runTunnel(t, svr, binds)
+				})
+			}
+		}) {
+			_ = svr.Close()
+			return ErrClosed
+		}
+	}
+
+	if commit != nil {
+		if err := commit(); err != nil {
+			if svr != nil {
+				_ = svr.Close()
+			}
 			return err
 		}
-		carrier := "tcp"
-		if mode == "udp" {
-			carrier = "udp"
+	}
+	if b, ok := svr.(proxy.PreparedBinder); ok {
+		// The already-open sockets are private until we put them in tasks.
+		// Bind only installs the wrappers over the committed task's runtime.
+		if err := b.Bind(); err != nil {
+			_ = svr.Close()
+			return err
 		}
-		slogx.Emit(context.Background(), log, &logevent.Listening, "route", tunnelRoute(t), "listen", tunnelListen(t), "carrier", carrier, "tls", false)
 	}
 	if old, loaded := s.tasks.Swap(t.Id, svr); loaded {
 		if oldSvr, ok := old.(proxy.Service); ok {
 			_ = oldSvr.Close()
 		}
 	}
+	s.bridge.RevokeSecretTunnel(t.Id)
+	if binds {
+		carrier := "tcp"
+		if mode == "udp" {
+			carrier = "udp"
+		}
+		slogx.Emit(context.Background(), log, &logevent.Listening, "route", tunnelRoute(t), "listen", tunnelListen(t), "carrier", carrier, "tls", false)
+	}
 	if mode != "httpHostServer" {
 		slogx.Emit(context.Background(), log, &logevent.TunnelStarted, "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t))
 	}
-	// The labels name the task in stack dumps and tracebacks of everything
-	// the server starts.
-	labels := pprof.Labels("task", strconv.Itoa(t.Id), "mode", mode, "client", strconv.Itoa(clientID(t)))
-	if !s.goWork("task "+strconv.Itoa(t.Id), func(ctx context.Context) {
-		pprof.Do(ctx, labels, func(context.Context) {
-			if err := svr.Start(); err != nil && !errors.Is(err, proxy.ErrServerClosed) {
-				if binds {
-					// the socket is open already: serving stopped
-					slogx.Emit(context.Background(), log, &logevent.TunnelStopped, "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t), "reason", logevent.NetReason(err), "err", err)
-				} else if !errors.Is(err, httpproxy.ErrBind) {
-					// a listener that did not open was reported where it failed
-					log.Error("domain proxy stopped", "reason", logevent.NetReason(err), "err", err)
-				}
-				s.tasks.CompareAndDelete(t.Id, svr)
-				_ = svr.Close()
-			}
-		})
-	}) {
-		s.tasks.CompareAndDelete(t.Id, svr)
-		_ = svr.Close()
-		return ErrClosed
+	if start != nil {
+		start <- true
 	}
 	return nil
+}
+
+func (s *Server) runTunnel(t *model.Tunnel, svr proxy.Service, binds bool) {
+	if err := svr.Start(); err != nil && !errors.Is(err, proxy.ErrServerClosed) {
+		if binds {
+			slogx.Emit(context.Background(), log, &logevent.TunnelStopped, "route", tunnelRoute(t), "tunnel", t.Id, "client", clientID(t), "reason", logevent.NetReason(err), "err", err)
+		} else if !errors.Is(err, httpproxy.ErrBind) {
+			log.Error("domain proxy stopped", "reason", logevent.NetReason(err), "err", err)
+		}
+		s.tasks.CompareAndDelete(t.Id, svr)
+		_ = svr.Close()
+	}
 }
 
 func clientID(t *model.Tunnel) int {
@@ -630,22 +677,26 @@ func (s *Server) TunnelRunning(id int) bool {
 
 // StartTunnel starts task id of the store and marks it started.
 func (s *Server) StartTunnel(id int) error {
+	s.tunnelMu.Lock()
+	defer s.tunnelMu.Unlock()
 	t, err := s.db.GetTask(id)
 	if err != nil {
 		return err
 	}
-	if err = s.AddTunnel(t); err != nil {
+	if err = s.addTunnel(t); err != nil {
 		return err
 	}
-	t.Status = true
+	t.Modify(func(t *model.Tunnel) { t.Status = true })
 	_ = s.db.UpdateTask(t)
 	return nil
 }
 
 // DeleteTunnel stops task id and removes it from the store.
 func (s *Server) DeleteTunnel(id int) error {
+	s.tunnelMu.Lock()
+	defer s.tunnelMu.Unlock()
 	if _, ok := s.tasks.Load(id); ok {
-		_ = s.StopTunnel(id)
+		_ = s.stopTunnel(id)
 	}
 	err := s.db.DelTask(id)
 	s.bridge.RevokeSecretTunnel(id)

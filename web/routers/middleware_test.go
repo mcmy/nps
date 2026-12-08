@@ -195,8 +195,9 @@ func TestEditHostClientSelection(t *testing.T) {
 // listeners so that it exercises the real request and persistence paths.
 type virtualClientEditRuntime struct{ webservice.Runtime }
 
-func (virtualClientEditRuntime) StopTunnel(int) error  { return nil }
-func (virtualClientEditRuntime) StartTunnel(int) error { return nil }
+func (virtualClientEditRuntime) ReplaceTunnel(_, _ *model.Tunnel, commit func() error) error {
+	return commit()
+}
 
 func TestEditResourceVirtualClientSelection(t *testing.T) {
 	for _, resource := range []string{"tunnel", "host"} {

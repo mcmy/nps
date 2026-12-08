@@ -48,6 +48,16 @@ type Binder interface {
 	Bind() error
 }
 
+// PreparedBinder opens sockets before an edit commits. Bind subsequently
+// attaches those sockets to the accepted configuration's runtime state.
+type PreparedBinder interface {
+	Service
+	Binder
+	PrepareBind() error
+	ListenAddrs() (tcp, udp net.Addr)
+	RestoreBind(tcp, udp net.Addr) error
+}
+
 type NetBridge interface {
 	// Session returns the way to open links to client clientId.
 	Session(clientId int) conn.ClientSession

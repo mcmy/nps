@@ -32,6 +32,7 @@ type Repository interface {
 	CreateTunnel(*model.Tunnel) error
 	GetTunnel(int) (*model.Tunnel, error)
 	SaveTunnel(*model.Tunnel) error
+	SaveEditedTunnel(*model.Tunnel, bool) error
 	DeleteTunnelRecord(int) error
 	CreateHost(*model.Host) error
 	GetHost(int) (*model.Host, error)
@@ -70,6 +71,9 @@ type Runtime interface {
 	TunnelPortAvailable(*model.Tunnel) bool
 	ListTunnels(offset, limit int, tunnelType string, clientID int, search, sort, order string) ([]*model.Tunnel, int)
 	AddTunnel(*model.Tunnel) error
+	// ReplaceTunnel binds the proposed service before committing its settings.
+	// On failure the previous configuration and running state are kept.
+	ReplaceTunnel(previous, proposed *model.Tunnel, commit func() error) error
 	StopTunnel(int) error
 	StartTunnel(int) error
 	DeleteTunnel(int) error
@@ -231,6 +235,10 @@ func (r storeRepository) SaveTunnel(tunnel *model.Tunnel) error {
 	return r.db.UpdateTask(tunnel)
 }
 
+func (r storeRepository) SaveEditedTunnel(tunnel *model.Tunnel, resetFlow bool) error {
+	return r.db.UpdateTaskWithTrafficReset(tunnel, resetFlow)
+}
+
 func (r storeRepository) DeleteTunnelRecord(id int) error {
 	return r.db.DelTask(id)
 }
@@ -338,6 +346,10 @@ func (offlineRuntime) ListTunnels(int, int, string, int, string, string, string)
 }
 
 func (offlineRuntime) AddTunnel(*model.Tunnel) error { return ErrServerNotRunning }
+
+func (offlineRuntime) ReplaceTunnel(*model.Tunnel, *model.Tunnel, func() error) error {
+	return ErrServerNotRunning
+}
 
 func (offlineRuntime) StopTunnel(int) error { return ErrServerNotRunning }
 

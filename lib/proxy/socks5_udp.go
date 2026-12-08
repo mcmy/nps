@@ -21,12 +21,8 @@ const socks5UDPQueue = 1024
 // datagrams for this long.
 var socks5UDPIdleTimeout = socks5.DefaultUDPIdleTimeout
 
-// listenSocks5UDP opens the UDP socket shared by the task's associations.
-func listenSocks5UDP(bridge NetBridge, task *model.Tunnel, addr string) (net.PacketConn, error) {
-	pc, err := conn.NewUdpConnByAddr(addr)
-	if err != nil {
-		return nil, err
-	}
+// socks5PacketConn applies the rate and source limits to the shared socket.
+func socks5PacketConn(bridge NetBridge, task *model.Tunnel, pc net.PacketConn) net.PacketConn {
 	var listener = pc
 	if task != nil && task.Client != nil {
 		// Visitor datagrams over the task's rates are dropped rather than
@@ -36,7 +32,7 @@ func listenSocks5UDP(bridge NetBridge, task *model.Tunnel, addr string) (net.Pac
 	if bridge.IsServer() {
 		listener = &sourceFilterPacketConn{PacketConn: listener, bridge: bridge, task: task}
 	}
-	return listener, nil
+	return listener
 }
 
 // sourceFilterPacketConn drops the datagrams of sources that the access lists
