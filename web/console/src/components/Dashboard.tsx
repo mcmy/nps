@@ -1,15 +1,17 @@
 import { AlertTriangle, RefreshCw, Server, Wifi } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { request } from '../lib/api';
+import { actionRequest, pageData } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import type { AnyRecord, Discovery } from '../lib/types';
+import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import { formatBytes } from './ResourcePage';
 
 const POLL_INTERVAL_MS = 3000;
 
-export default function Dashboard({ discovery, notify }: { discovery: Discovery; notify: (message: string, type?: 'success' | 'error') => void }) {
+export default function Dashboard({ discovery, notify, actions }: { actions: Map<string, ActionEntry>; discovery: Discovery; notify: (message: string, type?: 'success' | 'error') => void }) {
   const { language, t } = useI18n();
   const [data, setData] = useState<AnyRecord | null>(null);
+  const [live, setLive] = useState(true);
+  const [operating, setOperating] = useState(false);
   const [runtime, setRuntime] = useState<AnyRecord>({});
   const [loading, setLoading] = useState(true);
   const [pollError, setPollError] = useState('');
@@ -18,24 +20,20 @@ export default function Dashboard({ discovery, notify }: { discovery: Discovery;
   const firstLoad = useRef(true);
 
   const load = useCallback(async (silent = false) => {
-    const overviewURL = discovery.routes.overview || discovery.routes.status || discovery.routes.dashboard;
-    if (!overviewURL || inFlight.current) return;
+    if (inFlight.current) return;
     inFlight.current = true;
     if (!silent) setLoading(true);
     try {
-      const response = await request<AnyRecord>(overviewURL);
-      const legacy = response.data || response;
-      const display = legacy.display || {};
+      const page = await pageData(discovery, 'index/index');
+      const runtime = page.data || {};
+      const display = runtime.display || {};
       setData({
-        registration: { version: legacy.version, counts: { clients: legacy.clientCount, online_clients: legacy.clientOnlineCount, tunnels: Number(legacy.clientLinkCount || 0) + Number(legacy.tcpCount || legacy.tcpC || 0) + Number(legacy.udpCount || 0) + Number(legacy.secretCount || 0) + Number(legacy.socks5Count || 0) + Number(legacy.p2pCount || 0) + Number(legacy.httpProxyCount || 0), hosts: legacy.hostCount } },
-        usage_snapshot: { summary: { total_in_bytes: legacy.inletFlowCount, total_out_bytes: legacy.exportFlowCount } },
-        display: {
-          ...display,
-          http_proxy_port: display.http_proxy_port || legacy.httpProxyPort,
-          https_proxy_port: display.https_proxy_port || legacy.httpsProxyPort,
-        },
+        registration: { runtime_started_at: runtime.upSecs ? Date.now() / 1000 - runtime.upSecs : 0, version: runtime.version,
+          counts: { clients: runtime.clientCount, online_clients: runtime.clientOnlineCount, tunnels: Number(runtime.tcpC || 0) + Number(runtime.udpCount || 0) + Number(runtime.secretCount || 0) + Number(runtime.socks5Count || 0) + Number(runtime.httpProxyCount || 0), hosts: runtime.hostCount } },
+        usage_snapshot: { summary: { total_in_bytes: runtime.inletFlowCount, total_out_bytes: runtime.exportFlowCount } },
+        display: { ...display, http_proxy_port: display.http_proxy_port || runtime.httpProxyPort, https_proxy_port: display.https_proxy_port || runtime.httpsProxyPort, links: page.link_urls, primary: page.bridge_url, proxy: page.proxyPort, ip: page.ip },
       });
-      setRuntime(legacy);
+      setRuntime({ ...runtime, allow_server_update: page.allow_server_update, server_update_available: page.server_update_available });
       setUpdatedAt(Date.now());
       setPollError('');
     } catch (error) {
@@ -47,13 +45,14 @@ export default function Dashboard({ discovery, notify }: { discovery: Discovery;
       inFlight.current = false;
       setLoading(false);
     }
-  }, [discovery.routes, notify]);
+  }, [discovery, notify]);
 
   useEffect(() => {
     void load();
+    if (!live || !discovery.session.is_admin) return;
     const timer = window.setInterval(() => void load(true), POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, live, discovery.session.is_admin]);
   const view = useMemo(() => {
     const registration = data?.registration || data || {};
     const usage = data?.usage_snapshot || {};
@@ -77,27 +76,48 @@ export default function Dashboard({ discovery, notify }: { discovery: Discovery;
   ].filter(([, value]) => Number(value || 0) > 0) as Array<[string, number]>;
   const modeTotal = modes.reduce((total, [, value]) => total + Number(value || 0), 0);
 
-  return <div className="page-enter"><header className="page-header"><div><h1>{t('运行概览')}</h1><p>{t('节点状态、资源规模与入口流量')}</p></div><div className="page-actions"><span className={`poll-state ${pollError ? 'error' : 'ok'}`} title={pollError || t('实时更新正常')}>{pollError ? <AlertTriangle size={14} /> : null}{updatedAt ? new Date(updatedAt).toLocaleTimeString() : t('连接中')}</span><button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} /></button></div></header>
-    <div className="metric-grid">
+  async function operate(action: string, label: string) {
+    if (!window.confirm(t(label))) return;
+    setOperating(true);
+    try {
+      const result = await actionRequest(actions, 'system', action);
+      notify(result.msg || t('操作完成'));
+      await load();
+    } catch (error) { notify((error as Error).message, 'error'); }
+    finally { setOperating(false); }
+  }
+
+  return <div className="page-enter"><header className="page-header"><div><h1>{t('运行概览')}</h1><p>{t('节点状态、资源规模与入口流量')}</p></div><div className="page-actions">
+      {actions.has('system:reload_shaping') && runtime.shaping && <button className="btn" disabled={operating} onClick={() => void operate('reload_shaping', '重载流量整形')}>{t('重载流量整形')}</button>}
+      {actions.has('system:update') && (runtime.server_update_available) && <button className="btn" disabled={operating} onClick={() => void operate('update', '更新服务端')}>{t('更新服务端')}</button>}
+      {discovery.session.is_admin && <button className="btn" aria-pressed={live} onClick={() => setLive(value => !value)}>{t(live ? '暂停刷新' : '恢复刷新')}</button>}
+      <span className={`poll-state ${pollError ? 'error' : 'ok'}`} title={pollError || t('实时更新正常')}>{pollError ? <AlertTriangle size={14} /> : null}{updatedAt ? new Date(updatedAt).toLocaleTimeString() : t('连接中')}</span><button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} /></button></div></header>
+    {discovery.session.is_admin && <div className="metric-grid">
       <Metric label={t('客户端')} value={loading && !data ? '—' : view.counts.clients ?? 0} note={`${view.counts.online_clients ?? 0} ${t('在线')}`} progress={percent(view.counts.online_clients, view.counts.clients)} />
       <Metric label={t('隧道')} value={loading && !data ? '—' : view.counts.tunnels ?? 0} note={t('当前可见资源')} color="var(--blue)" progress={64} />
       <Metric label={t('域名代理')} value={loading && !data ? '—' : view.counts.hosts ?? 0} note={t('HTTP / HTTPS 入口')} color="var(--warning)" progress={46} />
       <Metric label={t('累计流量')} value={loading && !data ? '—' : formatBytes(totalTraffic)} note={`${t('上行')} ${formatBytes(view.summary.total_in_bytes || 0)} · ${t('下行')} ${formatBytes(view.summary.total_out_bytes || 0)}`} progress={72} />
-    </div>
+    </div>}
     <div className="panel-grid">
       <section className="panel"><header className="panel-head"><Server size={16} />&nbsp;&nbsp;{t('节点信息')}</header><dl className="details-list">
         <Detail label={t('节点 ID')} value={view.registration.node_id || discovery.app.name} mono /><Detail label={t('版本')} value={view.registration.version || discovery.app.version} />
         <Detail label={t('运行模式')} value={view.registration.run_mode || '-'} /><Detail label={t('存储模式')} value={view.registration.store_mode || '-'} />
         <Detail label={t('运行时间')} value={formatDuration(uptime, language, t)} /><Detail label={t('配置纪元')} value={view.registration.config_epoch || '-'} mono />
+        <Detail label={t('日志等级')} value={runtime.logLevel || '-'} />
+        <Detail label={t('登记 IP 数')} value={runtime.registeredIps ?? '-'} />
+        <Detail label={t('流量保存间隔')} value={runtime.flowStoreInterval ?? '-'} />
         <Detail label="API" value={view.registration.api_base || discovery.routes.api_base || '-'} mono />
       </dl></section>
       <section className="panel"><header className="panel-head"><Wifi size={16} />&nbsp;&nbsp;{t('接入端点')}</header><dl className="details-list">
+        <Detail label={t('服务端地址')} value={view.display.ip || '-'} mono />
+        {Object.entries(view.display.links || {}).map(([protocol, link]) => <Detail key={protocol} label={protocol.toUpperCase()} value={link} mono />)}
         <Detail label={t('主桥接地址')} value={endpoint(view.display.bridge?.primary)} mono /><Detail label="TCP" value={transport(view.display.bridge?.tcp, t)} mono />
         <Detail label="TLS" value={transport(view.display.bridge?.tls, t)} mono /><Detail label="KCP" value={transport(view.display.bridge?.kcp, t)} mono />
         <Detail label="WebSocket" value={transport(view.display.bridge?.ws, t)} mono /><Detail label="HTTP / HTTPS" value={`${view.display.http_proxy_port || '-'} / ${view.display.https_proxy_port || '-'}`} mono />
       </dl></section>
     </div>
-    {Object.keys(runtime).length > 0 && <section className="panel section-gap"><header className="panel-head"><Server size={16} />&nbsp;&nbsp;{t('系统运行指标')}</header>
+    {discovery.session.is_admin && runtime.shaping && <details className="panel editor-group"><summary>{t('流量整形')}</summary><pre className="console-output">{JSON.stringify(runtime.shaping, null, 2)}</pre></details>}
+    {discovery.session.is_admin && discovery.features.system_info_display && Object.keys(runtime).length > 0 && <section className="panel section-gap"><header className="panel-head"><Server size={16} />&nbsp;&nbsp;{t('系统运行指标')}</header>
       <div className="runtime-grid">
         <RuntimeMetric label="CPU" value={`${runtime.cpu ?? 0}%`} progress={Number(runtime.cpu || 0)} />
         <RuntimeMetric label={t('内存')} value={`${runtime.virtual_mem ?? 0}%`} progress={Number(runtime.virtual_mem || 0)} />

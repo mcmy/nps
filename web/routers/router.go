@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -25,7 +26,10 @@ func Init(db *file.DbUtils, identity *crypt.Identity, runtime webservice.Runtime
 	state := NewState(webapi.NewWithOptions(nil, webapi.Options{Store: db, Identity: identity, Runtime: runtime}))
 	cfg := state.CurrentConfig()
 
-	ui.SetRoot(filepath.Join(runenv.GetRunPath(), "web", "views"))
+	legacy := cfg.Web.LegacyUI()
+	if legacy {
+		ui.SetRoot(filepath.Join(runenv.GetRunPath(), "web", "views"))
+	}
 	framework.SetSessionConfigProvider(state.CurrentConfig)
 	if err := framework.InitSessionStore(cfg); err != nil {
 		return nil, fmt.Errorf("init session store: %w", err)
@@ -51,44 +55,36 @@ func Init(db *file.DbUtils, identity *crypt.Identity, runtime webservice.Runtime
 	engine.NoRoute(unknownRouteHandler(cfg.Web.CloseOnNotFound))
 	engine.NoMethod(unknownRouteHandler(cfg.Web.CloseOnNotFound))
 
-	engine.Group("", staticCacheMiddleware()).Static(joinBase(cfg.Web.BaseURL, "/static"), filepath.Join(runenv.GetRunPath(), "web", "static"))
-
 	basePath := strings.TrimRight(strings.TrimSpace(cfg.Web.BaseURL), "/")
+	staticRoot := filepath.Join(runenv.GetRunPath(), "web", "static")
+	if legacy {
+		engine.Group("", staticCacheMiddleware(), legacyAssetsOnly()).Static(joinBase(basePath, "/static"), staticRoot)
+	} else {
+		engine.Group("", staticCacheMiddleware()).Static(joinBase(basePath, "/static/console/assets"), filepath.Join(staticRoot, "console", "assets"))
+		engine.Group("", staticCacheMiddleware()).Static(joinBase(basePath, "/static/shared"), filepath.Join(staticRoot, "shared"))
+	}
+
 	group := engine.Group(basePath)
-	group.Use(sessionMiddleware())
-	group.Use(requestContextMiddleware(state))
-	group.GET("/captcha/new", framework.CaptchaNewHandler(cfg.Web.BaseURL))
+	group.Use(sessionMiddleware(), requestContextMiddleware(state))
+	group.GET("/captcha/new", framework.CaptchaNewHandler(basePath))
 	group.GET("/captcha/:id", framework.CaptchaImageHandler())
-	registerSessionRoutes(group, state)
+	registerSessionRoutes(group, state, legacy)
 	if state.App.Passkeys != nil {
 		registerPasskeyRoutes(group, state)
-		group.GET("/security/passkeys", handle(state.App.PasskeyPage))
-	}
-	consolePath := filepath.Join(runenv.GetRunPath(), "web", "static", "console", "index.html")
-	console, err := os.ReadFile(consolePath)
-	modern := err == nil && !strings.EqualFold(strings.TrimSpace(cfg.Web.UI), "legacy")
-	if modern {
-		html := ui.RenderConsole(string(console), basePath, cfg.Web.HeadCustomCode)
-		serveConsole := func(c *gin.Context) {
-			c.Header("Cache-Control", "no-store")
-			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(html))
+		if legacy {
+			group.GET("/security/passkeys", handle(state.App.PasskeyPage))
 		}
-		group.GET("/console", serveConsole)
-		group.GET("/console/", serveConsole)
-		if basePath != "" {
-			group.GET("", serveConsole)
-		}
-		group.GET("/", serveConsole)
 	}
-
 	protected := group.Group("")
 	protected.Use(protectedRouteMiddleware(state))
-	registerProtectedRoutes(protected, state)
-	if !modern {
+	registerProtectedRoutes(protected, state, legacy)
+	if legacy {
 		if basePath != "" {
 			protected.GET("", redirectToIndex(state))
 		}
 		protected.GET("/", redirectToIndex(state))
+	} else {
+		registerModernConsole(group, basePath, staticRoot, cfg.Web.HeadCustomCode)
 	}
 
 	return engine, nil
@@ -124,16 +120,58 @@ func dropConnection(c *gin.Context) bool {
 	return true
 }
 
-func registerSessionRoutes(group *gin.RouterGroup, state *State) {
+func legacyAssetsOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rel := strings.ToLower(path.Clean(c.Param("filepath")))
+		if rel == "/console" || strings.HasPrefix(rel, "/console/") {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		c.Next()
+	}
+}
+
+func registerModernConsole(group *gin.RouterGroup, basePath, staticRoot, customHead string) {
+	serve := modernConsoleHandler(basePath, staticRoot, customHead, false)
+	group.GET("/console", serve)
+	group.GET("/console/", serve)
+	if basePath != "" {
+		group.GET("", serve)
+	}
+	group.GET("/", serve)
+	group.GET("/ip/register", modernConsoleHandler(basePath, staticRoot, customHead, true))
+}
+
+func modernConsoleHandler(basePath, staticRoot, customHead string, ipRegistration bool) gin.HandlerFunc {
+	document, err := os.ReadFile(filepath.Join(staticRoot, "console", "index.html"))
+	html := ui.RenderConsole(string(document), basePath, customHead)
+	if ipRegistration {
+		html = strings.Replace(html, `id="root"`, `id="root" data-ip-registration="true"`, 1)
+	}
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if err != nil {
+			c.String(http.StatusServiceUnavailable, "NPS console files are missing")
+			return
+		}
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(html))
+	}
+}
+
+func registerSessionRoutes(group *gin.RouterGroup, state *State, legacy bool) {
 	sessionActions := webapi.SessionActionCatalog(state.App)
 	registerSessionSupportRoutes(group, state)
-	registerDirectPageCatalog(group, state, "login", webapi.SessionPageSpecs())
 	registerSessionControllerRoutes(group, state, "login", sessionActions)
 	registerSessionControllerRoutes(group, state, "auth", sessionActions)
-	group.GET("/login/out", handle(state.App.LogoutRedirect))
-	group.GET("/ip/register", handle(state.App.IPRegisterPage))
+	if legacy {
+		registerDirectPageCatalog(group, state, "login", webapi.SessionPageSpecs())
+		group.GET("/login/out", handle(state.App.LogoutRedirect))
+		group.GET("/ip/register", handle(state.App.IPRegisterPage))
+	}
 	group.POST("/ip/register", handle(state.App.IPRegister))
-	registerSessionPageRoutes(group, state)
+	for _, prefix := range []string{"/auth", "/api"} {
+		registerPageCatalog(group, prefix, state, webapi.SessionPageSpecs(), legacy)
+	}
 }
 
 func registerSessionSupportRoutes(group *gin.RouterGroup, state *State) {
@@ -141,43 +179,25 @@ func registerSessionSupportRoutes(group *gin.RouterGroup, state *State) {
 	api := group.Group("/api/v1")
 	api.GET("/captcha/new", framework.CaptchaNewHandler(joinBase(cfg.Web.BaseURL, "/api/v1")))
 	api.GET("/captcha/:id", framework.CaptchaImageHandler())
+	registerIPRegistrationOptions(api, cfg, joinBase(cfg.Web.BaseURL, "/"))
 }
 
-func registerProtectedRoutes(group *gin.RouterGroup, state *State) {
-	registerIndexRoutes(group, state)
-	registerClientRoutes(group, state)
-	registerGlobalRoutes(group, state)
-	registerProtectedControllerRoutes(group, state, "live", webapi.ProtectedActionCatalog(state.App))
-	registerProtectedPageRoutes(group, state)
-	registerManagementShellRoutes(group, state)
-}
-
-func registerSessionPageRoutes(group *gin.RouterGroup, state *State) {
-	registerPageCatalog(group, "/auth", state, webapi.SessionPageSpecs())
-	registerPageCatalog(group, "/api", state, webapi.SessionPageSpecs())
-}
-
-func registerIndexRoutes(group *gin.RouterGroup, state *State) {
-	registerProtectedControllerRoutes(group, state, "index", webapi.ProtectedActionCatalog(state.App))
-}
-
-func registerClientRoutes(group *gin.RouterGroup, state *State) {
-	registerProtectedControllerRoutes(group, state, "client", webapi.ProtectedActionCatalog(state.App))
-}
-
-func registerGlobalRoutes(group *gin.RouterGroup, state *State) {
-	registerProtectedControllerRoutes(group, state, "global", webapi.ProtectedActionCatalog(state.App))
-}
-
-func registerProtectedPageRoutes(group *gin.RouterGroup, state *State) {
+func registerProtectedRoutes(group *gin.RouterGroup, state *State, legacy bool) {
+	actions := webapi.ProtectedActionCatalog(state.App)
+	for _, controller := range []string{"index", "client", "global", "live"} {
+		registerProtectedControllerRoutes(group, state, controller, actions, legacy)
+	}
 	apiApp := state.App
-	registerPageCatalog(group, "/auth", state, webapi.ProtectedPageSpecs())
-	registerPageCatalog(group, "/api", state, webapi.ProtectedPageSpecs())
-
-	group.GET("/auth/page", pageModel(apiApp, "index", "index"))
-	group.GET("/auth/render", renderPage(apiApp, "index", "index"))
-	group.GET("/api/page", pageModel(apiApp, "index", "index"))
-	group.GET("/api/render", renderPage(apiApp, "index", "index"))
+	for _, prefix := range []string{"/auth", "/api"} {
+		registerPageCatalog(group, prefix, state, webapi.ProtectedPageSpecs(), legacy)
+		group.GET(prefix+"/page", pageModel(apiApp, "index", "index"))
+		if legacy {
+			group.GET(prefix+"/render", renderPage(apiApp, "index", "index"))
+		}
+	}
+	if legacy {
+		registerManagementShellRoutes(group, state)
+	}
 }
 
 func registerManagementShellRoutes(group *gin.RouterGroup, state *State) {
@@ -222,9 +242,9 @@ func handle(fn webapi.Handler) gin.HandlerFunc {
 	}
 }
 
-func registerPageCatalog(group *gin.RouterGroup, prefix string, state *State, specs []webapi.PageSpec) {
+func registerPageCatalog(group *gin.RouterGroup, prefix string, state *State, specs []webapi.PageSpec, legacy bool) {
 	for _, spec := range state.AvailablePageSpecs(specs) {
-		registerPageSpec(group, prefix, state, spec)
+		registerPageSpec(group, prefix, state, spec, legacy)
 	}
 }
 
@@ -239,13 +259,15 @@ func registerDirectPageCatalog(group *gin.RouterGroup, state *State, controller 
 	}
 }
 
-func registerPageSpec(group *gin.RouterGroup, prefix string, state *State, spec webapi.PageSpec) {
+func registerPageSpec(group *gin.RouterGroup, prefix string, state *State, spec webapi.PageSpec, legacy bool) {
 	apiApp := state.App
 	modelHandlers := appendPageHandler(pageCatalogMiddlewares(state, spec), pageModel(apiApp, spec.Controller, spec.Action))
 	renderHandlers := appendPageHandler(pageCatalogMiddlewares(state, spec), renderPage(apiApp, spec.Controller, spec.Action))
 
 	group.GET(prefix+"/page/"+spec.Controller+"/"+spec.Action, modelHandlers...)
-	group.GET(prefix+"/render/"+spec.Controller+"/"+spec.Action, renderHandlers...)
+	if legacy {
+		group.GET(prefix+"/render/"+spec.Controller+"/"+spec.Action, renderHandlers...)
+	}
 
 	if !spec.IncludeControllerRoot {
 		return
@@ -254,7 +276,9 @@ func registerPageSpec(group *gin.RouterGroup, prefix string, state *State, spec 
 	rootModelHandlers := appendPageHandler(pageCatalogMiddlewares(state, spec), pageModelController(apiApp, spec.Controller, spec.Action))
 	rootRenderHandlers := appendPageHandler(pageCatalogMiddlewares(state, spec), renderControllerPage(apiApp, spec.Controller, spec.Action))
 	group.GET(prefix+"/page/"+spec.Controller, rootModelHandlers...)
-	group.GET(prefix+"/render/"+spec.Controller, rootRenderHandlers...)
+	if legacy {
+		group.GET(prefix+"/render/"+spec.Controller, rootRenderHandlers...)
+	}
 }
 
 func pageCatalogMiddlewares(state *State, spec webapi.PageSpec) []gin.HandlerFunc {

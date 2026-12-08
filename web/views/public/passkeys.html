@@ -10,7 +10,7 @@
     <ul id="passkeyList" class="list-group"></ul>
 </section>
 <script type="module">
-    import { passkeyRequest, passkeysAvailable, usePasskey } from "{{.web_base_url}}/static/js/passkeys.js?v={{asset "js/passkeys.js"}}";
+    import { passkeyRequest, passkeysAvailable, usePasskey } from "{{.web_base_url}}/static/shared/passkeys.js?v={{asset "shared/passkeys.js"}}";
     const base = "{{.web_base_url}}";
     const form = document.getElementById("passkeyRegister");
     const status = document.getElementById("passkeyStatus");

@@ -13,17 +13,26 @@ import (
 	"github.com/djylb/slogx"
 )
 
-// SetIPRegisterHandler sets the registration page that Start serves; call it
-// before Start. Without it the page does not run.
-func (s *Server) SetIPRegisterHandler(handler http.Handler) { s.ipRegHandler = handler }
+// SetIPRegisterHandler installs the registration handler on both listeners.
+func (s *Server) SetIPRegisterHandler(handler http.Handler) {
+	if handler == nil {
+		handler = http.NotFoundHandler()
+	}
+	s.ipRegHandler.Store(&webHandlerBox{handler})
+}
 
 // startIPRegister serves the registration page to bridge://ipreg targets
 // and, when the configuration sets ip_register_port, on a listener of its own.
 func (s *Server) startIPRegister(cfg *servercfg.Snapshot) {
-	if s.ipRegHandler == nil {
+	if s.ipRegHandler.Load() == nil {
 		return
 	}
-	hs := &http.Server{Handler: s.ipRegHandler, ErrorLog: slogx.HTTPErrorLog(webLog, "ip_register")}
+	hs := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.ipRegHandler.Load().ServeHTTP(w, r)
+		}),
+		ErrorLog: slogx.HTTPErrorLog(webLog, "ip_register"),
+	}
 	if !s.own(hs) {
 		return
 	}

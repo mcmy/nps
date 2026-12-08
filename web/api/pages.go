@@ -34,6 +34,7 @@ func (a *App) RenderControllerPage(c Context, controller string, defaultAction s
 }
 
 func (a *App) PageModel(c Context, controller, action string) {
+	c.SetResponseHeader("Cache-Control", "no-store")
 	spec, page, err := a.buildPage(c, controller, action)
 	if err != nil {
 		respondEmpty(c, 404)
@@ -89,7 +90,7 @@ func (a *App) buildLoginPage(c Context, spec PageSpec) (*ui.Page, error) {
 		Year:           info.Year,
 		CaptchaOpen:    cfg.Feature.OpenCaptcha,
 	}
-	if cfg.Feature.OpenCaptcha {
+	if cfg.Feature.OpenCaptcha && cfg.Web.LegacyUI() {
 		commonData.CaptchaHTML = framework.NewCaptchaHTML(cfg.Web.BaseURL)
 	}
 	data := commonData.Map()
@@ -97,7 +98,11 @@ func (a *App) buildLoginPage(c Context, spec PageSpec) (*ui.Page, error) {
 	switch spec.Action {
 	case "index":
 		if c.SessionValue("auth") == true {
-			c.Redirect(302, joinBase(cfg.Web.BaseURL, "/index/index"))
+			destination := "/"
+			if cfg.Web.LegacyUI() {
+				destination = "/index/index"
+			}
+			c.Redirect(302, joinBase(cfg.Web.BaseURL, destination))
 			return nil, nil
 		}
 		nonce := crypt.GetRandomString(16)

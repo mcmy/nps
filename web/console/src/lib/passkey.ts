@@ -5,7 +5,7 @@ interface PasskeyModule {
 }
 
 export async function passkeyModule(base: string): Promise<PasskeyModule> {
-  return import(base + '/static/js/passkeys.js');
+  return import(base + '/static/shared/passkeys.js');
 }
 
 export function passkeysAvailable() {

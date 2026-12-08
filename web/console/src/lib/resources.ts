@@ -10,9 +10,9 @@ export const tunnelModeOptions = [
   { value: 'udp', label: 'UDP 端口转发' },
   { value: 'mixProxy', label: '混合代理（HTTP / Socks5）' },
   { value: 'secret', label: 'Secret 隧道' },
-  { value: 'p2p', label: 'P2P 点对点' },
   { value: 'httpProxy', label: 'HTTP' },
   { value: 'socks5', label: 'Socks5' },
+  { value: 'hostServer', label: 'HTTP 代理入口' },
   { value: 'service', label: '虚拟服务' },
 ];
 

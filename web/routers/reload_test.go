@@ -31,7 +31,7 @@ func TestReloadConfigHTTP(t *testing.T) {
 	engine := gin.New()
 	group := engine.Group("")
 	group.Use(sessionMiddleware(), requestContextMiddleware(state), protectedRouteMiddleware(state))
-	registerProtectedRoutes(group, state)
+	registerProtectedRoutes(group, state, true)
 	admin := sessionCookiesFromIdentity(t, servercfg.Current(), (&webservice.SessionIdentity{Authenticated: true, IsAdmin: true, Username: "admin", Roles: []string{"admin"}}).Normalize())
 
 	path := servercfg.Path()

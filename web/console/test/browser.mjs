@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { verifyPasskeys } from './passkey.mjs';
+import { verifyLegacy, verifyWorkspace } from './workspace.mjs';
+
+const binary = process.argv[2];
+if (!binary) throw new Error('Usage: npm run test:browser -- /path/to/nps');
+
+async function freePort() {
+  const listener = createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+const fixture = await mkdtemp(join(tmpdir(), 'nps-console-'));
+const webPort = await freePort();
+let bridgePort = await freePort();
+while (bridgePort === webPort) bridgePort = await freePort();
+let registrationPort = await freePort();
+while (registrationPort === webPort || registrationPort === bridgePort) registrationPort = await freePort();
+const panel = 'http://localhost:' + webPort + '/manage';
+const registration = 'http://localhost:' + registrationPort;
+const config = join(fixture, 'conf', 'nps.conf');
+const settings = [
+  'web_ip=127.0.0.1', 'web_port=' + webPort, 'web_base_url=/manage',
+  'web_username=admin', 'web_password=console-fixture',
+  'allow_user_login=true', 'allow_user_register=true', 'allow_user_vkey_login=true',
+  'open_captcha=false', 'force_pow=true', 'pow_bits=4', 'bridge_ip=127.0.0.1', 'bridge_port=' + bridgePort,
+  'http_proxy_port=0', 'https_proxy_port=0', 'login_ban_time=0',
+  'ip_register_ip=127.0.0.1', 'ip_register_port=' + registrationPort,
+].join('\n');
+
+async function start(mode) {
+  await writeFile(config, settings + '\nweb_ui=' + mode + '\n', { mode: 0o600 });
+  const server = spawn(resolve(binary), ['-c', config, '-disable_remote_update'], { env: { ...process.env, GIN_MODE: 'test' }, stdio: ['ignore', 'ignore', 'inherit'] });
+  const done = once(server, 'exit');
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (server.exitCode !== null) throw new Error('The fixture server stopped before serving HTTP');
+      const response = await fetch(panel + '/api/v1/auth/bootstrap').catch(() => null);
+      if (response?.ok) {
+        await response.body.cancel();
+        return async () => {
+          server.kill('SIGTERM');
+          await done;
+        };
+      }
+      await delay(100);
+    }
+    throw new Error('The fixture server did not start');
+  } catch (error) {
+    server.kill('SIGTERM');
+    throw error;
+  }
+}
+
+let browser;
+let stop;
+try {
+  await mkdir(join(fixture, 'conf'));
+  await symlink(fileURLToPath(new URL('../../', import.meta.url)), join(fixture, 'web'), 'dir');
+  stop = await start('modern');
+  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+  const visitor = await browser.newPage();
+  await visitor.goto(registration + '/');
+  await visitor.locator('input[name=key]').waitFor();
+  assert.equal((await visitor.request.get(registration + '/static/js/language.js')).status(), 404);
+  await visitor.context().close();
+  const resources = await verifyWorkspace(browser, panel);
+  const switchMode = async mode => {
+    await stop();
+    stop = undefined;
+    stop = await start(mode);
+  };
+  await verifyPasskeys(browser, panel, switchMode);
+  await switchMode('legacy');
+  const response = await fetch(panel + '/', { redirect: 'manual' });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), '/manage/login/index');
+  await verifyLegacy(browser, panel, resources);
+  const standalone = await fetch(registration + '/');
+  assert.match(await standalone.text(), /static\/js\/language\.js/);
+} finally {
+  await browser?.close();
+  await stop?.();
+  await rm(fixture, { recursive: true, force: true });
+}

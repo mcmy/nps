@@ -40,7 +40,7 @@ func TestClientClearAllowsAdminVirtualIDOnly(t *testing.T) {
 			setActor(c, webapi.UserActor("user", []int{1}))
 		}
 	})
-	registerProtectedControllerRoutes(group, state, "client", specs)
+	registerProtectedControllerRoutes(group, state, "client", specs, false)
 	for _, path := range []string{"/client/clear", "/api/v1/client/clear"} {
 		for _, id := range []int{-1, 0, 1} {
 			for _, admin := range []bool{true, false} {

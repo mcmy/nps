@@ -46,13 +46,17 @@ func TestConsoleEntrypointAndAssets(t *testing.T) {
 				}
 			}
 		}
-		if get("/login/index").Code != 200 || get("/ip/register").Code != 200 {
-			t.Fatal("legacy login and IP registration should still be reachable")
+		for _, path := range []string{"/login/index", "/index/index", "/auth/render/login", "/static/css/style.css", "/static/js/language.js"} {
+			if get(path).Code != http.StatusNotFound {
+				t.Fatalf("modern console exposed the legacy route %s", path)
+			}
+		}
+		if get("/ip/register").Code != http.StatusOK || get("/static/shared/passkeys.js").Code != http.StatusOK {
+			t.Fatal("shared Passkey and IP registration assets should be reachable")
 		}
 	}
 
-	// Upgrading the executable before unpacking the new web assets keeps the
-	// old entrypoint available.
+	// Missing modern files fail closed without exposing the legacy interface.
 	runenv.ConfPath = t.TempDir()
 	if err := os.MkdirAll(filepath.Join(runenv.ConfPath, "conf"), 0700); err != nil {
 		t.Fatal(err)
@@ -63,7 +67,7 @@ func TestConsoleEntrypointAndAssets(t *testing.T) {
 	}
 	res := httptest.NewRecorder()
 	mustInit(t, db).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/", nil))
-	if res.Code != 302 || res.Header().Get("Location") != "/login/index" {
+	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Location") != "" {
 		t.Fatalf("root without assets: %d %s", res.Code, res.Header().Get("Location"))
 	}
 }

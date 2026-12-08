@@ -105,6 +105,11 @@
                 </li>
                 {{end}}
                 <li class="{{if eq "help" .menu}}active{{end}}">
+                    <a href="{{.web_base_url}}/index/help" class="d-flex align-items-center">
+                    <i class="fa fa-terminal fa-lg fa-fw"></i>
+                    <span class="nav-label" langtag="lg-install-commands"></span></a>
+                </li>
+                <li>
                     <a href="https://d-jy.net/docs/nps/" target="_blank" class="d-flex align-items-center">
                     <i class="fa fa-lightbulb fa-lg fa-fw"></i>
                     <span class="nav-label" langtag="word-help"></span></a>

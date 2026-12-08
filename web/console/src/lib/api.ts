@@ -17,7 +17,7 @@ export async function request<T = any>(url: string, init: RequestInit = {}): Pro
   }
   const payload = await response.json();
   if (!response.ok || payload?.status === 0 || payload?.code === 0) {
-    throw new Error(payload?.msg || payload?.message || response.statusText || '请求失败');
+    throw new Error(payload?.msg || payload?.message || payload?.error || response.statusText || '请求失败');
   }
   return (payload as ApiEnvelope<T>)?.data ?? payload;
 }
@@ -35,13 +35,21 @@ const actionNames: Record<string, string> = {
   'client/add': 'clients:create', 'client/edit': 'clients:update',
   'client/pingclient': 'clients:ping', 'client/qr': 'clients:qrcode',
   'client/changestatus': 'clients:status', 'client/del': 'clients:delete',
+  'client/update': 'clients:upgrade', 'client/savelaunch': 'clients:save_launch',
   'client/clear': 'clients:clear', 'client/kick': 'clients:kick',
+  'index/savelaunch': 'tunnels:save_launch',
+  'index/reloadshaping': 'system:reload_shaping', 'index/updateserver': 'system:update',
   'index/gettunnel': 'tunnels:list', 'index/getonetunnel': 'tunnels:read',
   'index/add': 'tunnels:create', 'index/edit': 'tunnels:update', 'index/del': 'tunnels:delete',
   'index/start': 'tunnels:start', 'index/stop': 'tunnels:stop', 'index/clear': 'tunnels:clear',
   'index/hostlist': 'hosts:list', 'index/gethost': 'hosts:read',
   'index/addhost': 'hosts:create', 'index/edithost': 'hosts:update', 'index/delhost': 'hosts:delete',
   'index/starthost': 'hosts:start', 'index/stophost': 'hosts:stop', 'index/clearhost': 'hosts:clear',
+  'index/certsuggestion': 'hosts:cert_suggestion', 'index/hostmatch': 'hosts:match',
+  'index/hostpreview': 'hosts:preview', 'index/hostmove': 'hosts:move', 'index/hostexclude': 'hosts:exclude',
+  'global/save': 'global:save', 'global/export': 'global:export', 'global/import': 'global:import',
+  'global/updategeo': 'global:update_geo', 'global/reload': 'global:reload',
+  'live/status': 'system:live',
   'global/banlist': 'security_bans:list', 'global/unban': 'security_bans:delete',
   'global/unbanall': 'security_bans:delete_all', 'global/banclean': 'security_bans:clean',
 };
@@ -63,13 +71,16 @@ export async function getDiscovery(): Promise<Discovery> {
       actions.push({ resource, action, method: entry.method, path: entry.api_path });
     }
   }
-  return { ...bootstrap, routes, actions } as Discovery;
+  return { ...bootstrap, app: { ...bootstrap.app, web_base_url: base }, routes, actions } as Discovery;
 }
 
 export async function loginForm(discovery: Discovery, registering: boolean) {
   const action = registering ? 'register' : 'index';
-  const page = await request<AnyRecord>(discovery.routes.page + '/login/' + action);
-  return page.data ?? page;
+  return pageData(discovery, 'login/' + action);
+}
+
+export function pageData(discovery: Discovery, page: string, params: Record<string, string> = {}) {
+  return request<AnyRecord>(discovery.routes.page + '/' + page + '?' + new URLSearchParams(params));
 }
 
 export async function submitLogin(discovery: Discovery, meta: AnyRecord, values: Record<string, FormDataEntryValue>, captcha: { id: string; url: string } | null, registering: boolean) {
@@ -114,7 +125,7 @@ export async function submitLogin(discovery: Discovery, meta: AnyRecord, values:
 
 function findPoW(staticBase: string, encrypted: string, bits: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(staticBase + '/js/pow-worker.js');
+    const worker = new Worker(staticBase + '/shared/pow-worker.js');
     const timeout = window.setTimeout(fail, 60_500);
     function finish() {
       window.clearTimeout(timeout);
@@ -146,7 +157,7 @@ export async function actionRequest(actions: Map<string, ActionEntry>, resource:
   for (const [key, value] of Object.entries({ ...body, ...params })) {
     if (value !== undefined && value !== null) form.set(key, String(value));
   }
-  return request(spec.path, { method: spec.method, body: form });
+  return spec.method === 'GET' ? request(spec.path + '?' + form) : request(spec.path, { method: spec.method, body: form });
 }
 
 export function normalizeLegacyKeys(value: unknown): unknown {

@@ -1,0 +1,148 @@
+import type { AnyRecord, Discovery } from './types';
+
+export type Resource = 'clients' | 'tunnels' | 'hosts';
+export type Field = {
+  key: string; label: string; path?: string; options?: string[]; area?: boolean; numeric?: boolean;
+  secret?: boolean; required?: boolean; default?: string; group?: string;
+  admin?: boolean; feature?: string; modes?: string[]; edit?: boolean;
+};
+
+const yesNo = ['0', '1'];
+const chains = ['', 'affinity', 'session_affinity', 'spread_eta', 'spread_round_robin', 'spread_rate_weighted'];
+const acl: Field[] = [
+  { key: 'iplistpriority', label: '名单优先级', options: yesNo, path: 'IpListPriority' },
+  { key: 'blackiplist', label: 'IP 黑名单', area: true, path: 'BlackIpList' },
+  { key: 'whiteiplist', label: 'IP 白名单', area: true, path: 'WhiteIpList' },
+  { key: 'registered_only', label: '仅允许已登记 IP', options: yesNo, path: 'RegisteredOnly' },
+];
+const limits: Field[] = [
+  { key: 'flow_limit', label: '流量上限（MB）', numeric: true, path: 'Flow.FlowLimit', feature: 'allow_flow_limit' },
+  { key: 'time_limit', label: '到期时间', path: 'Flow.TimeLimit', feature: 'allow_time_limit' },
+  { key: 'max_conn', label: '最大连接数', numeric: true, path: 'MaxConn', feature: 'allow_connection_num_limit' },
+  { key: 'flow_reset', label: '重置流量', options: yesNo, edit: true },
+];
+const health: Field[] = [
+  { key: 'health_check', label: '健康检查', options: yesNo, path: 'HealthConfig.Enabled' },
+  { key: 'health_check_type', label: '检查协议', options: ['tcp', 'http'], path: 'HealthConfig.Type' },
+  { key: 'health_check_path', label: '检查路径', path: 'HealthConfig.Path' },
+  { key: 'health_check_interval', label: '检查间隔（秒）', numeric: true, path: 'HealthConfig.Interval' },
+  { key: 'health_check_timeout', label: '检查超时（秒）', numeric: true, path: 'HealthConfig.Timeout' },
+  { key: 'health_check_max_fail', label: '最大失败次数', numeric: true, path: 'HealthConfig.MaxFail' },
+];
+const grouped = (group: string, fields: Field[]) => fields.map(field => ({ ...field, group }));
+
+const client: Field[] = [
+  { key: 'vkey', label: '验证密钥', path: 'VerifyKey', admin: true },
+  { key: 'remark', label: '备注', path: 'Remark' },
+  { key: 'compress', label: '压缩', options: ['0', 'snappy', 'zstd'] },
+  { key: 'crypt', label: '加密', options: yesNo, path: 'Cnf.Crypt', default: '1' },
+  { key: 'shaping', label: '流量整形', options: yesNo, path: 'Cnf.Shaping' },
+  { key: 'scheduler_down', label: '下行调度', options: chains, path: 'Cnf.SchedulerDown' },
+  { key: 'scheduler_up', label: '上行调度', options: chains, path: 'Cnf.SchedulerUp' },
+  ...grouped('配额', [
+    ...limits.map(field => ({ ...field, admin: true })),
+    { key: 'rate_limit', label: '速率上限（KB/s）', numeric: true, path: 'RateLimit', feature: 'allow_rate_limit', admin: true },
+    { key: 'max_tunnel', label: '最大隧道数', numeric: true, path: 'MaxTunnelNum', feature: 'allow_tunnel_num_limit', admin: true },
+  ]),
+  ...grouped('安全', [
+    { key: 'config_conn_allow', label: '允许客户端配置连接', options: yesNo, path: 'ConfigConnAllow' },
+    { key: 'u', label: '代理默认用户名', path: 'Cnf.U' },
+    { key: 'p', label: '代理默认密码', path: 'Cnf.P', secret: true },
+    { key: 'web_username', label: 'Web 登录用户名', path: 'WebUserName', feature: 'allow_user_change_username' },
+    { key: 'web_password', label: 'Web 登录密码', path: 'WebPassword', secret: true, feature: 'allow_user_login' },
+    { key: 'web_totp_secret', label: 'Web TOTP 密钥', path: 'WebTotpSecret', secret: true, feature: 'allow_user_login' },
+    { key: 'register_key', label: '登记密钥', path: 'RegisterKey' },
+    { key: 'register_max_hours', label: '登记有效时长上限（小时）', numeric: true, path: 'RegisterMaxHours' },
+    ...acl,
+  ]),
+];
+
+const common: Field[] = [
+  { key: 'remark', label: '备注', path: 'Remark' },
+  { key: 'target', label: '目标地址', path: 'Target.TargetStr', area: true },
+  ...grouped('网络', [
+    { key: 'proxy_protocol', label: 'Proxy Protocol', path: 'Target.ProxyProtocol', options: ['0', '1', '2'] },
+    { key: 'local_proxy', label: '由服务端连接目标', path: 'Target.LocalProxy', options: yesNo, feature: 'allow_local_proxy' },
+    { key: 'compress', label: '压缩', options: yesNo, path: 'Compress' },
+  ]),
+  ...grouped('配额', [
+    ...limits,
+    { key: 'upload_limit', label: '上传上限（KB/s）', numeric: true, path: 'UploadLimit', feature: 'allow_rate_limit' },
+    { key: 'download_limit', label: '下载上限（KB/s）', numeric: true, path: 'DownloadLimit', feature: 'allow_rate_limit' },
+  ]),
+  ...grouped('安全', [{ key: 'auth', label: '代理认证', area: true, path: 'UserAuth.Content' }, ...acl]),
+  ...grouped('健康检查', health),
+];
+
+const tunnel: Field[] = [
+  { key: 'type', label: '模式', options: ['tcp', 'udp', 'mixProxy', 'secret'], path: 'Mode', default: 'tcp' },
+  { key: 'port', label: '服务端口', path: 'Ports', modes: ['tcp', 'udp', 'mixProxy', 'httpProxy', 'socks5', 'hostServer'], default: '0' },
+  { key: 'server_ip', label: '监听地址', path: 'ServerIp', feature: 'allow_multi_ip', modes: ['tcp', 'udp', 'mixProxy', 'httpProxy', 'socks5', 'hostServer'] },
+  { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret', 'p2p'] },
+  { key: 'password', label: '识别密钥', path: 'Password', modes: ['secret', 'p2p'] },
+  { key: 'no_relay', label: '禁止中继', path: 'NoRelay', options: yesNo, modes: ['secret', 'p2p'] },
+  { key: 'enable_http', label: '启用 HTTP 代理', path: 'HttpProxy', options: yesNo, default: '1', modes: ['mixProxy'] },
+  { key: 'enable_socks5', label: '启用 SOCKS5', path: 'Socks5Proxy', options: yesNo, default: '1', modes: ['mixProxy'] },
+  { key: 'dest_acl_mode', label: '目标访问控制', path: 'DestAclMode', options: ['0', '1', '2'], modes: ['mixProxy', 'secret'] },
+  { key: 'dest_acl_rules', label: '目标访问规则', path: 'DestAclRules', area: true, modes: ['mixProxy', 'secret'] },
+  { key: 'proxy_protocol_each', label: '逐个 UDP 包添加 Proxy Protocol', path: 'Target.ProxyProtocolEach', options: yesNo, modes: ['udp'] },
+  ...common,
+];
+
+const host: Field[] = [
+  { key: 'host', label: '域名', path: 'Host', required: true },
+  { key: 'scheme', label: '协议', path: 'Scheme', options: ['all', 'http', 'https'] },
+  ...common,
+  ...grouped('路由', [
+    { key: 'location', label: '匹配路径（含类型前缀）', path: 'Location', default: '/' },
+    { key: 'path_rewrite', label: '路径改写', path: 'PathTemplate' },
+    { key: 'priority', label: '路由优先级', path: 'Priority' },
+    { key: 'subtree', label: '继承到子域名', path: 'Subtree', options: yesNo },
+    { key: 'subtree_exclude', label: '排除子域名', path: 'SubtreeExclude', area: true },
+    { key: 'redirect_url', label: '重定向地址', path: 'RedirectURL' },
+    { key: 'hostchange', label: 'Host 改写', path: 'HostChange' },
+    { key: 'header', label: '请求头操作', path: 'HeaderChange', area: true },
+    { key: 'resp_header', label: '响应头操作', path: 'RespHeaderChange', area: true },
+    { key: 'auto_cors', label: '自动 CORS', path: 'AutoCORS', options: yesNo },
+    { key: 'compat_mode', label: '兼容模式', path: 'CompatMode', options: yesNo },
+  ]),
+  ...grouped('TLS', [
+    { key: 'https_just_proxy', label: 'TLS 透传', path: 'HttpsJustProxy', options: yesNo },
+    { key: 'tls_offload', label: 'TLS 卸载', path: 'TlsOffload', options: yesNo },
+    { key: 'auto_ssl', label: '自动申请证书', path: 'AutoSSL', options: yesNo },
+    { key: 'auto_https', label: '自动跳转 HTTPS', path: 'AutoHttps', options: yesNo },
+    { key: 'target_is_https', label: 'HTTPS 上游', path: 'TargetIsHttps', options: yesNo },
+    { key: 'cert_file', label: '证书内容或路径', path: 'CertFile', area: true },
+    { key: 'key_file', label: '私钥内容或路径', path: 'KeyFile', area: true },
+  ]),
+];
+
+export const resourceFields = { clients: client, tunnels: tunnel, hosts: host };
+
+const entityValues: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&#34;': '"', '&#39;': "'" };
+const storedEscaped = new Set(['remark', 'target', 'server_ip', 'password', 'host', 'header', 'resp_header', 'hostchange', 'redirect_url', 'cert_file', 'key_file']);
+
+export function fieldValue(field: Field, resource: Resource, raw: AnyRecord, editing: boolean) {
+  if (field.key === 'compress' && resource === 'clients' && editing) {
+    return raw.Cnf?.Compress ? raw.Cnf?.CompressAlg || 'snappy' : '0';
+  }
+  let value = field.path?.split('.').reduce<any>((entry, key) => entry?.[key], raw);
+  if (field.key === 'port' && !value && raw.Port) value = raw.Port;
+  if (typeof value === 'boolean') return value ? '1' : '0';
+  if (Array.isArray(value)) return value.join('\n');
+  if (field.key === 'time_limit' && typeof value === 'string') {
+    if (value.startsWith('0001-')) return '';
+    return value.replace(' ', 'T').slice(0, 19);
+  }
+  if (value == null || value === '' && field.options && !field.options.includes('')) return field.default ?? field.options?.[0] ?? '';
+  const text = String(value);
+  return storedEscaped.has(field.key) ? text.replace(/&(?:amp|lt|gt|#34|#39);/g, entity => entityValues[entity]) : text;
+}
+
+export function visibleField(field: Field, discovery: Discovery, editing: boolean, mode: string) {
+  if (field.edit && !editing || field.admin && !discovery.session.is_admin) return false;
+  if (field.key === 'local_proxy') return !!discovery.features.allow_local_proxy && (discovery.session.is_admin || !!discovery.features.allow_user_local);
+  if (field.key === 'web_username' && !discovery.features.allow_user_login) return false;
+  if (field.modes && !field.modes.includes(mode)) return false;
+  return !field.feature || !!discovery.features[field.feature] || field.key === 'web_username' && discovery.session.is_admin;
+}

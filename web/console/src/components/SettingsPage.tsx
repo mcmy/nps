@@ -2,16 +2,8 @@ import { RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { actionRequest, request } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
+import type { ActionEntry, AnyRecord } from '../lib/types';
 import { ConfirmDialog } from './Overlay';
-
-export function GlobalSettings({ discovery }: { discovery: Discovery }) {
-  const { t } = useI18n();
-  const page = discovery.pages.find(entry => entry.controller === 'global' && entry.action === 'index');
-  return <div className="page-enter"><header className="page-header"><h1>{t('全局设置')}</h1></header>
-    {page && <a className="btn primary" href={page.direct_path}>{t('打开全局设置')}</a>}
-  </div>;
-}
 
 export function BanList({ actions, notify }: { actions: Map<string, ActionEntry>; notify: (message: string, type?: 'success' | 'error') => void }) {
   const { language, t } = useI18n();

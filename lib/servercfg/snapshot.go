@@ -109,6 +109,10 @@ type WebConfig struct {
 	TOTPSecret         string
 }
 
+func (w WebConfig) LegacyUI() bool {
+	return strings.EqualFold(strings.TrimSpace(w.UI), "legacy")
+}
+
 type AuthConfig struct {
 	Key             string
 	CryptKey        string

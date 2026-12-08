@@ -611,6 +611,18 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) { .security-spinner { animation: none; } }
 
 .auth-links { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }
-.auth-links a { color: var(--accent); }
 
 .passkey-login { width: 100%; margin-top: 0.75rem; }
+
+.editor-group { padding: 1rem; margin: 0.8rem 0; }
+.editor-group > summary { font-weight: 650; cursor: pointer; padding: 0.35rem 0; }
+.editor-group .form-grid { margin: 0.7rem 0; }
+.console-output { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.75rem; background: var(--surface-2); border-radius: 6px; }
+.advanced-toggle { margin: 0.7rem 0; }
+.launch-editor h3 { margin-top: 1.4rem; }
+.link-btn { color: var(--brand-strong); padding: 0; border: 0; background: transparent; cursor: pointer; }
+.security-layout { grid-template-columns: 1fr; }
+
+.column-picker { position: relative; }
+.column-picker > div { position: absolute; z-index: 5; right: 0; min-width: 12rem; padding: .5rem; }
+.column-picker label { display: flex; gap: .5rem; padding: .3rem; }

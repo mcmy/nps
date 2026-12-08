@@ -106,7 +106,7 @@ type Server struct {
 	notFoundSrv  *httpproxy.NotFound
 
 	webHandler   atomic.Pointer[webHandlerBox]
-	ipRegHandler http.Handler
+	ipRegHandler atomic.Pointer[webHandlerBox]
 	web          *WebServer
 	webhook      webhookState
 	appliers     configAppliers

@@ -26,7 +26,7 @@ func TestVirtualClientManagementHTTP(t *testing.T) {
 	engine := gin.New()
 	group := engine.Group("")
 	group.Use(sessionMiddleware(), requestContextMiddleware(state), protectedRouteMiddleware(state))
-	registerProtectedRoutes(group, state)
+	registerProtectedRoutes(group, state, true)
 	admin := sessionCookiesFromIdentity(t, servercfg.Current(), (&webservice.SessionIdentity{Authenticated: true, IsAdmin: true, Username: "admin", Roles: []string{"admin"}}).Normalize())
 	page := performFormRequest(engine, http.MethodGet, "/client/edit?id=-1", admin, nil)
 	if page.Code != 200 || !strings.Contains(page.Body.String(), `value="-1"`) {

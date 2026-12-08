@@ -22,7 +22,7 @@ export interface Discovery {
   actions: ActionEntry[];
   features: AnyRecord;
   security: AnyRecord;
-  pages: Array<{ controller: string; action: string; direct_path: string }>;
+  pages: Array<{ controller: string; action: string }>;
   routes: AnyRecord;
   extensions: AnyRecord;
 }
