@@ -51,6 +51,7 @@ func TestDirectPageRenderAndPageAPI(t *testing.T) {
 	}()
 
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -358,6 +359,7 @@ func TestWebBaseURLPrefix(t *testing.T) {
 	}()
 
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=/nps",
@@ -589,6 +591,7 @@ func TestCloseUnknownPathWithoutResponseWhenEnabled(t *testing.T) {
 	}()
 
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -650,6 +653,7 @@ func TestBootstrapPagesReflectPermissions(t *testing.T) {
 
 	db := resetTestDB(t)
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",

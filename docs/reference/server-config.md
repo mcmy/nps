@@ -130,6 +130,7 @@
 | `web_cert_file` | 空（示例文件 `conf/server.pem`） | 网页管理的 HTTPS 证书，路径或 PEM 文本 | 重启 |
 | `web_key_file` | 空（示例文件 `conf/server.key`） | 网页管理的 HTTPS 私钥，路径或 PEM 文本 | 重启 |
 | `web_base_url` | 空 | 网页地址的路径前缀，如 `/nps`，用于挂在反向代理的子路径下 | 立即 |
+| `web_ui` | `modern` | 管理首页使用新版控制台。设为 `legacy` 可恢复旧版首页及登录入口跳转 | 立即 |
 | `allow_user_login` | `false`（示例文件 `false`） | 允许客户端用户登录网页管理，登录后只能管理自己的客户端 | 立即 |
 | `allow_user_register` | `false`（示例文件 `false`） | 允许在登录页注册用户 | 立即 |
 | `allow_user_change_username` | `false`（示例文件 `false`） | 允许用户修改自己的用户名 | 立即 |

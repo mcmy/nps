@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -52,14 +53,32 @@ func Init(db *file.DbUtils, identity *crypt.Identity, runtime webservice.Runtime
 	group.GET("/captcha/new", framework.CaptchaNewHandler(cfg.Web.BaseURL))
 	group.GET("/captcha/:id", framework.CaptchaImageHandler())
 	registerSessionRoutes(group, state)
+	consolePath := filepath.Join(runenv.GetRunPath(), "web", "static", "console", "index.html")
+	console, err := os.ReadFile(consolePath)
+	modern := err == nil && !strings.EqualFold(strings.TrimSpace(cfg.Web.UI), "legacy")
+	if modern {
+		html := ui.RenderConsole(string(console), basePath, cfg.Web.HeadCustomCode)
+		serveConsole := func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(html))
+		}
+		group.GET("/console", serveConsole)
+		group.GET("/console/", serveConsole)
+		if basePath != "" {
+			group.GET("", serveConsole)
+		}
+		group.GET("/", serveConsole)
+	}
 
 	protected := group.Group("")
 	protected.Use(protectedRouteMiddleware(state))
 	registerProtectedRoutes(protected, state)
-	if basePath != "" {
-		protected.GET("", redirectToIndex(state))
+	if !modern {
+		if basePath != "" {
+			protected.GET("", redirectToIndex(state))
+		}
+		protected.GET("/", redirectToIndex(state))
 	}
-	protected.GET("/", redirectToIndex(state))
 
 	return engine, nil
 }

@@ -88,6 +88,7 @@ type WebConfig struct {
 	// digits; "" derives it from the instance key.
 	AdmitKey        string
 	BaseURL         string
+	UI              string
 	HeadCustomCode  string
 	Host            string
 	IP              string
@@ -448,6 +449,7 @@ func buildSnapshot(values map[string]any) *Snapshot {
 		InstanceKeyFile:    r.stringValue("instance_key_file"),
 		AdmitKey:           r.stringValue("admit_key"),
 		BaseURL:            r.stringValue("web_base_url"),
+		UI:                 r.stringDefault("modern", "web_ui"),
 		HeadCustomCode:     r.stringValue("head_custom_code"),
 		Host:               r.stringValue("web_host"),
 		IP:                 r.stringDefault("0.0.0.0", "web_ip"),
