@@ -17,7 +17,7 @@
 
 客户端互联接线时，在选中 NPS 中转后，用 `rate.NewPeerRelayConn(targetFacingPayload, source.Rate, target.Rate, taskRate, udp)` 包装面向目标的一端。UDP 在拆帧后调用，可在中转入口队列前使用 `rate.PeerPacketAdmission(source.Rate, target.Rate, taskRate).Allow(n)`。一个任务保持同一个 `*rate.Rate`，编辑时调用 `ResetLimit`。读取为目标到来源，写入为来源到目标。连接数及任务/双方流量配额由路由层继续负责。
 
-Core 在原有已认证 CONFIG 流更新 NPC 的生产额度。客户端声明可选能力 5，OPEN_INFO 和 LINK 回复使用可选字段 31、32 选择额度，对应的 CONFIG 字段为 10。缺失额度表示清零，NPC 中同一会话内的连接共享对应 scope 的桶。旧 Core 与 legacy NPC 继续由 NPS 侧统一计量。普通 RPC、健康探测及直连入口没有此包装。点对点自动模式把整形绑定在实际 PIPE，一旦直连接管，原有的 TCP/UDP 流不继承旧 PIPE 的额度。
+Core 在原有已认证 CONFIG 流更新 NPC 的生产额度。客户端声明可选能力 6，OPEN_INFO 和 LINK 回复使用可选字段 32、33 选择额度，对应的 CONFIG 字段为 10。缺失额度表示清零，NPC 中同一会话内的连接共享对应 scope 的桶。旧 Core 与 legacy NPC 继续由 NPS 侧统一计量。普通 RPC、健康探测及直连入口没有此包装。点对点自动模式把整形绑定在实际 PIPE，一旦直连接管，原有的 TCP/UDP 流不继承旧 PIPE 的额度。
 
 参考版 TCP 前置整形采用约 8 ms 的字节分块，按当前等待者数缩小，共享额度本身可用最多两秒的突发。当前 byterate 调度保留两秒额度并在竞争时缩小每轮字节授予。已停顿或小额的流可消耗一个有上限的稀疏额度。参考版的 20 ms 前置 UDP 窗口单独保留，用于限制进入 UDP 会话队列的流量。NPS 仍在业务方向对有效转发的字节正式计量。
 

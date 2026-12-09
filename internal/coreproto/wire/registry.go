@@ -90,8 +90,8 @@ var (
 	// ignores it.
 	KeyInstallID = key(30, false, true)
 	// KeyIngressScope links a relayed stream to its CONFIG ingress budget.
-	KeyIngressScope  = key(31, false, false)
-	KeyIngressClient = key(32, false, false)
+	KeyIngressScope  = key(32, false, false)
+	KeyIngressClient = key(33, false, false)
 )
 
 // Common is the table of the common fields.
@@ -110,7 +110,7 @@ const (
 	CapHealth  uint64 = 2
 	CapUpdate  uint64 = 3
 	CapShaping uint64 = 4
-	CapIngress uint64 = 5
+	CapIngress uint64 = 6
 )
 
 // Compression algorithms (§7.1).
