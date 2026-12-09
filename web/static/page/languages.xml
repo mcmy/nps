@@ -3340,4 +3340,24 @@
 		<zh-CN>自动刷新：关</zh-CN>
 		<en-US>Auto refresh: off</en-US>
 	</lang>
+	<lang id="word-passkeys">
+		<zh-CN>安全密钥</zh-CN>
+		<en-US>Passkeys</en-US>
+	</lang>
+	<lang id="word-passkeylogin">
+		<zh-CN>使用安全密钥登录</zh-CN>
+		<en-US>Sign in with a passkey</en-US>
+	</lang>
+	<lang id="info-passkeyrequirements">
+		<zh-CN>绑定及登录需要 HTTPS 或 localhost，以及支持可发现凭据和用户验证的浏览器与设备。</zh-CN>
+		<en-US>Use HTTPS or localhost and a browser and device that support discoverable credentials and user verification.</en-US>
+	</lang>
+	<lang id="word-passkeyname">
+		<zh-CN>密钥名称</zh-CN>
+		<en-US>Passkey name</en-US>
+	</lang>
+	<lang id="word-passkeyregister">
+		<zh-CN>绑定安全密钥</zh-CN>
+		<en-US>Add passkey</en-US>
+	</lang>
 </content>

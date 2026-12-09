@@ -263,11 +263,6 @@ func (s DefaultClientService) Edit(input EditClientInput) error {
 		if !s.Backend.Repository.VerifyVKey(input.VKey, client.Id) {
 			return ErrClientVKeyDuplicate
 		}
-		oldVerifyKey := client.VerifyKey
-		client.VerifyKey = input.VKey
-		if client.Id > 0 {
-			s.Backend.Repository.ReplaceClientVKeyIndex(oldVerifyKey, client.VerifyKey, client.Id)
-		}
 		client.Flow.SetLimits(input.FlowLimit, textutil.GetTimeNoErrByStr(input.TimeLimit))
 		client.RateLimit = input.RateLimit
 		client.SetMaxConn(input.MaxConn)
@@ -290,12 +285,21 @@ func (s DefaultClientService) Edit(input EditClientInput) error {
 	if input.Crypt != nil {
 		client.Cnf.Crypt = *input.Crypt
 	}
+	client.Lock()
+	oldVerifyKey := client.VerifyKey
+	if input.IsAdmin {
+		client.VerifyKey = input.VKey
+	}
 	if input.IsAdmin || input.AllowUserChangeUsername {
 		client.WebUserName = input.WebUserName
 	}
 	client.WebPassword = input.WebPassword
 	client.WebTotpSecret = input.WebTotpSecret
 	client.EnsureWebPassword()
+	client.Unlock()
+	if input.IsAdmin && client.Id > 0 {
+		s.Backend.Repository.ReplaceClientVKeyIndex(oldVerifyKey, input.VKey, client.Id)
+	}
 	client.ConfigConnAllow = input.ConfigConnAllow
 
 	var limit int64
@@ -342,8 +346,10 @@ func (s DefaultClientService) ChangeStatus(id int, status bool) error {
 	if err != nil {
 		return err
 	}
+	client.Lock()
 	client.Status = status
-	if !client.Status {
+	client.Unlock()
+	if !status {
 		s.Backend.Runtime.DisconnectClient(client.Id)
 	}
 	return s.Backend.Repository.SaveClient(client)

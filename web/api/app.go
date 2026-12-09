@@ -26,6 +26,7 @@ type App struct {
 	Services       webservice.Services
 	ConfigProvider func() *servercfg.Snapshot
 	NodeID         string
+	Passkeys       *Passkeys
 }
 
 type Options struct {

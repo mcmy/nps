@@ -204,8 +204,7 @@ func (a *App) RegisterUser(c Context) {
 
 func (a *App) LogoutRedirect(c Context) {
 	logLogout(c, a.currentConfig())
-	_ = clearSessionIdentity(c)
-	deleteSession(c, "login_nonce")
+	a.clearLoginSession(c)
 	c.Redirect(302, joinBase(a.currentConfig().Web.BaseURL, "/login/index"))
 }
 
@@ -252,6 +251,7 @@ func (a *App) doLogin(c Context, username, password, totp string) string {
 		log.Error("login session not saved", "src_ip", ip, "user", username, "err", err)
 		return "session_failed"
 	}
+	a.pinPasskeyAccount(c, identity)
 	a.system().RegisterManagementAccess(ip, identity.ClientIDs, identity.IsAdmin)
 
 	loginPolicy.ClearUserFailures(username)

@@ -141,6 +141,9 @@
                             </span>
                         </div>
                     </li>
+                    {{if .passkey_management}}
+                    <li><a href="{{.web_base_url}}/security/passkeys"><i class="fa fa-key"></i><span langtag="word-passkeys"></span></a></li>
+                    {{end}}
                     <li>
                         <a href="{{.web_base_url}}/login/out" onclick="npsClearLocal(); return true;">
                             <i class="fa fa-sign-in-alt"></i><span langtag="word-logout"></span>

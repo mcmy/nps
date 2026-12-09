@@ -60,6 +60,7 @@ type JsonDb struct {
 
 	// one lock per file, so that two writes of a file never interleave
 	hostLock, taskLock, clientLock, globalLock sync.Mutex
+	passkeyLock                                sync.Mutex
 
 	HostIncreaseId   int32 //host increased id
 	TaskIncreaseId   int32 //task increased id
