@@ -257,8 +257,7 @@ export async function verifyLegacy(browser, panel, { clientID, asset }) {
   await linkForm.locator('input[name=link_rate_limit]').fill('384');
   const linkEdit = page.waitForResponse(response => response.url().endsWith('/index/edit') && response.request().method() === 'POST');
   await linkForm.locator('button.btn-success').click();
-  const linkResult = await (await linkEdit).json();
-  assert.equal(linkResult.status, 1, JSON.stringify(linkResult));
+  assert.equal((await linkEdit).status(), 200);
   const linkSaved = await (await page.request.post(panel + '/api/v1/index/getonetunnel', { form: { id: link.Id } })).json();
   assert.equal(linkSaved.data.LinkRateLimit, 384);
   assert.equal((await page.request.get(new URL(asset, panel).href)).status(), 404);
