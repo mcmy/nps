@@ -29,7 +29,21 @@ func TestReplaceKeyClients(t *testing.T) {
 		return m
 	}
 	srv.addKeyClients("pub", "vis")
+	publicID, err := db.GetClientIdByBlake2bVkey(crypt.Blake2b("pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.TunnelRunning(publicID) {
+		t.Fatal("a special key's client ID was treated as a running tunnel")
+	}
+	task := &model.Tunnel{Id: publicID, Mode: "secret", Status: true}
+	if err := srv.AddTunnel(task); err != nil {
+		t.Fatal(err)
+	}
 	srv.replaceKeyClients("", "vis2")
+	if !srv.TunnelRunning(task.Id) {
+		t.Fatal("reloading keys cleared an unrelated tunnel with the same ID")
+	}
 	if got := keys(); len(got) != 1 || got["vis2"] != model.KeyVisitor {
 		t.Fatalf("key clients %v", got)
 	}

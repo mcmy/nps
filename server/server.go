@@ -391,9 +391,7 @@ func (s *Server) addKeyClient(vkey string, kind model.KeyKind) {
 	c.KeyKind = kind
 	if err := s.db.NewClient(c); err != nil {
 		log.Warn("public_vkey or visitor_vkey ignored, use a key of its own", "err", err)
-		return
 	}
-	s.tasks.Store(c.Id, nil)
 }
 
 // replaceKeyClients swaps the key clients for those of the keys now
@@ -408,7 +406,6 @@ func (s *Server) replaceKeyClients(public, visitor string) {
 	})
 	for _, id := range old {
 		_ = s.db.DelClient(id)
-		s.tasks.Delete(id)
 		s.bridge.DelClient(id)
 	}
 	s.addKeyClients(public, visitor)
