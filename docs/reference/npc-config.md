@@ -146,6 +146,7 @@ target_addr=192.168.1.10:22
 | `multi_account` | 账号文件路径，文件里每行 `用户=密码` |
 | `max_conn` | 最大连接数 |
 | `upload_limit`、`download_limit` | 上传、下载限速 |
+| `combined_rate_limit` | 本条目上传和下载合计上限，所有中转连接共享，KiB/s，`0` 不限。客户端互联使用 `link_rate_limit` |
 
 `mode=file` 用于提供文件访问，已弃用，用来声明[虚拟后端](/guide/tunnels/virtual-backend.md)的文件共享。不带 `server_port` 时只提供虚拟后端，需要在网页上建隧道指向它；带 `server_port` 时自动转换成虚拟后端和一条指向它的 TCP 隧道，并报警告。它的专用键：
 
@@ -180,6 +181,7 @@ target_addr=192.168.1.10:22
 | `multi_account` | 账号文件路径 |
 | `max_conn` | 最大连接数 |
 | `upload_limit`、`download_limit` | 上传、下载限速 |
+| `combined_rate_limit` | 本条目上传和下载合计上限，所有中转连接共享，KiB/s，`0` 不限。客户端互联使用 `link_rate_limit` |
 | `header_<名称>` | 修改请求头 |
 | `response_<名称>` | 修改响应头 |
 

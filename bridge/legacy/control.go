@@ -223,7 +223,7 @@ func taskFromWire(m *control.Task) (*model.Tunnel, error) {
 		ReadOnly: m.ReadOnly, Target: targetFromWire(m.Target), UserAuth: accountFromWire(m.UserAuth),
 		MultiAccount: accountFromWire(m.MultiAccount),
 	}
-	t.UploadLimit, t.DownloadLimit = m.UploadLimit, m.DownloadLimit
+	t.UploadLimit, t.DownloadLimit, t.CombinedRateLimit = m.UploadLimit, m.DownloadLimit, m.CombinedRateLimit
 	lists := listsFromWire(m.SourceLists)
 	t.IpListPriority, t.BlackIpList, t.WhiteIpList, t.RegisteredOnly = lists.IpListPriority, lists.BlackIpList, lists.WhiteIpList, lists.RegisteredOnly
 	return t, nil
@@ -231,7 +231,7 @@ func taskFromWire(m *control.Task) (*model.Tunnel, error) {
 
 func taskToWire(t *model.Tunnel) *control.Task {
 	return &control.Task{
-		UploadLimit: t.UploadLimit, DownloadLimit: t.DownloadLimit,
+		UploadLimit: t.UploadLimit, DownloadLimit: t.DownloadLimit, CombinedRateLimit: t.CombinedRateLimit,
 		MaxConn: t.MaxConn, Id: t.Id, Port: t.Port, ServerIp: t.ServerIp, Mode: t.Mode, Status: t.Status,
 		RunStatus: t.RunStatus, Client: clientToWire(t.Client), Ports: t.Ports, Flow: flowToWire(t.Flow), NowConn: t.NowConn,
 		Password: t.Password, Remark: t.Remark, TargetAddr: t.TargetAddr, TargetType: t.TargetType,
@@ -257,7 +257,7 @@ func hostFromWire(m *control.Host) (*model.Host, error) {
 		TargetIsHttps: m.TargetIsHttps, Target: targetFromWire(m.Target), UserAuth: accountFromWire(m.UserAuth),
 		MultiAccount: accountFromWire(m.MultiAccount),
 	}
-	h.UploadLimit, h.DownloadLimit = m.UploadLimit, m.DownloadLimit
+	h.UploadLimit, h.DownloadLimit, h.CombinedRateLimit = m.UploadLimit, m.DownloadLimit, m.CombinedRateLimit
 	lists := listsFromWire(m.SourceLists)
 	h.IpListPriority, h.BlackIpList, h.WhiteIpList, h.RegisteredOnly = lists.IpListPriority, lists.BlackIpList, lists.WhiteIpList, lists.RegisteredOnly
 	return h, nil
@@ -265,7 +265,7 @@ func hostFromWire(m *control.Host) (*model.Host, error) {
 
 func hostToWire(h *model.Host) *control.Host {
 	return &control.Host{
-		UploadLimit: h.UploadLimit, DownloadLimit: h.DownloadLimit,
+		UploadLimit: h.UploadLimit, DownloadLimit: h.DownloadLimit, CombinedRateLimit: h.CombinedRateLimit,
 		Id: h.Id, Host: h.Host, HeaderChange: h.HeaderChange, RespHeaderChange: h.RespHeaderChange,
 		HostChange: h.HostChange, Location: h.Location, PathRewrite: h.PathTemplate, Priority: h.Priority, Remark: h.Remark, Scheme: h.Scheme,
 		RedirectURL: h.RedirectURL, HttpsJustProxy: h.HttpsJustProxy, TlsOffload: h.TlsOffload, AutoSSL: h.AutoSSL,

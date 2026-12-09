@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"strings"
 	"time"
 
 	"github.com/djylb/nps/lib/file"
@@ -339,13 +340,14 @@ func tunnelInput(c Context, cfg *servercfg.Snapshot) webservice.TunnelInput {
 		}
 	}
 	return webservice.TunnelInput{
-		ID:             requestIntValue(c, "id"),
-		ClientID:       requestIntValue(c, "client_id"),
-		IsAdmin:        isAdmin,
-		AllowUserLocal: indexAllowLocal(cfg, isAdmin),
-		ResetFlow:      requestBoolValue(c, "flow_reset"),
-		Access:         requestAccessLists(c, ""),
-		Tunnel:         tunnel,
+		ID:               requestIntValue(c, "id"),
+		ClientID:         requestIntValue(c, "client_id"),
+		IsAdmin:          isAdmin,
+		AllowUserLocal:   indexAllowLocal(cfg, isAdmin),
+		KeepCombinedRate: strings.TrimSpace(requestString(c, "combined_rate_limit")) == "",
+		ResetFlow:        requestBoolValue(c, "flow_reset"),
+		Access:           requestAccessLists(c, ""),
+		Tunnel:           tunnel,
 	}
 }
 
@@ -354,13 +356,14 @@ func hostInput(c Context, cfg *servercfg.Snapshot) webservice.HostInput {
 	host := new(model.Host)
 	requestSettings(c, model.HostSettings, host)
 	return webservice.HostInput{
-		ID:             requestIntValue(c, "id"),
-		ClientID:       requestIntValue(c, "client_id"),
-		IsAdmin:        isAdmin,
-		AllowUserLocal: indexAllowLocal(cfg, isAdmin),
-		ResetFlow:      requestBoolValue(c, "flow_reset"),
-		Access:         requestAccessLists(c, ""),
-		Host:           host,
+		ID:               requestIntValue(c, "id"),
+		ClientID:         requestIntValue(c, "client_id"),
+		IsAdmin:          isAdmin,
+		AllowUserLocal:   indexAllowLocal(cfg, isAdmin),
+		KeepCombinedRate: strings.TrimSpace(requestString(c, "combined_rate_limit")) == "",
+		ResetFlow:        requestBoolValue(c, "flow_reset"),
+		Access:           requestAccessLists(c, ""),
+		Host:             host,
 	}
 }
 

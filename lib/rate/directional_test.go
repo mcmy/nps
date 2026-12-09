@@ -1,6 +1,9 @@
 package rate
 
 import (
+	"errors"
+
+	"github.com/djylb/byterate"
 	"io"
 	"net"
 	"testing"
@@ -121,5 +124,28 @@ func TestDirectionalKeepsEveryHierarchyLimit(t *testing.T) {
 				t.Fatalf("%s limit bypassed: %d %v", level, n, err)
 			}
 		})
+	}
+}
+
+func TestCombinedLimitIsSharedOnlyWithinEntry(t *testing.T) {
+	var first, second Directional
+	first.combined.SetBurst(100 * time.Millisecond)
+	second.combined.SetBurst(100 * time.Millisecond)
+	first.SetCombinedLimits(0, 0, 1024)
+	second.SetCombinedLimits(0, 0, 1024)
+	a, b := first.Group(nil), second.Group(nil)
+	const burst = 100
+	if err := a.Writes().TryWait(burst); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Reads().TryWait(burst); !errors.Is(err, byterate.ErrWouldWait) {
+		t.Fatalf("reverse direction of same entry admitted a second burst: %v", err)
+	}
+	if err := b.Reads().TryWait(burst); err != nil {
+		t.Fatalf("another entry could not use its burst: %v", err)
+	}
+	first.SetCombinedLimits(0, 0, 0)
+	if err := a.Reads().TryWait(1024); err != nil {
+		t.Fatalf("live clearing did not unblock the existing group: %v", err)
 	}
 }

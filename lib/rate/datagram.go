@@ -132,7 +132,7 @@ func NewVisitorIngress(pc net.PacketConn, client *Rate, entry *Directional) net.
 func VisitorPacketAdmission(client *Rate, entry *Directional) PacketAdmission {
 	a := PacketAdmission{gates: [4]*packetGate{&globalPackets, packetGateOf(client)}}
 	if entry != nil {
-		a.gates[2] = &entry.uploadPackets
+		a.gates[2], a.gates[3] = &entry.uploadPackets, &entry.combinedPackets
 	}
 	return a
 }

@@ -120,6 +120,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `compress` | 这条隧道的压缩算法：空为跟随客户端，`snappy`、`zstd`，`off` 不压缩 |
 | `max_conn` | 最大连接数，`0` 不限 |
 | `upload_limit`、`download_limit` | 上行、下行限速，KB/s，`0` 不限 |
+| `combined_rate_limit` | 本条目上传和下载合计上限，所有中转连接共享，KiB/s，`0` 不限。客户端互联使用 `link_rate_limit` |
 | `flow_limit` | 流量限制，MB，空为不限 |
 | `time_limit` | 到期时间，空为不限，格式自由，见[限制与统计](/reference/features-limits.md) |
 | `flow_reset` | 为 `1` 时清空这条隧道已统计的流量 |
@@ -182,7 +183,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `auto_https` | 自动跳转 HTTPS（`0`/`1`） |
 | `auto_cors` | 自动修复 CORS（`0`/`1`） |
 | `compat_mode` | 兼容模式（`0`/`1`） |
-| `proxy_protocol`、`local_proxy`、`remark`、`compress`、`max_conn`、`upload_limit`、`download_limit`、`flow_limit`、`time_limit`、`flow_reset` | 含义同隧道 |
+| `proxy_protocol`、`local_proxy`、`remark`、`compress`、`max_conn`、`upload_limit`、`download_limit`、`combined_rate_limit`、`flow_limit`、`time_limit`、`flow_reset` | 含义同隧道 |
 | `health_check`、`health_check_type`、`health_check_path`、`health_check_interval`、`health_check_timeout`、`health_check_max_fail` | 健康检查，含义同隧道 |
 | `iplistpriority`、`blackiplist`、`whiteiplist`、`registered_only` | 来源名单，含义同隧道 |
 | `id` | 域名转发 ID（修改时必填） |

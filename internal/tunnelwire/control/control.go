@@ -64,8 +64,9 @@ type SourceLists struct {
 
 // RateLimits are an entry's limits.
 type RateLimits struct {
-	UploadLimit   int
-	DownloadLimit int
+	UploadLimit       int
+	DownloadLimit     int
+	CombinedRateLimit int `json:",omitempty"`
 }
 
 // Target is where an entry forwards to.

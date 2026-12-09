@@ -249,7 +249,7 @@ func (s *DbUtils) UpdateTaskWithTrafficReset(t *model.Tunnel, reset bool) error 
 		if previous, ok := old.(*model.Tunnel); ok && previous != nil && previous != t {
 			if previous.IsRateOnlyEdit(t) {
 				// The bound service and its observation still own this task.
-				previous.SetRateLimits(t.UploadLimit, t.DownloadLimit)
+				previous.SetCombinedRateLimits(t.UploadLimit, t.DownloadLimit, t.CombinedRateLimit)
 				t.AdoptRuntime(previous)
 				t = previous
 			} else {
@@ -294,7 +294,7 @@ func (s *DbUtils) replaceClientLink(old, proposed *model.Tunnel, reset bool) err
 		return err
 	}
 	if old.IsRateOnlyEdit(proposed) {
-		old.SetRateLimits(proposed.UploadLimit, proposed.DownloadLimit)
+		old.SetCombinedRateLimits(proposed.UploadLimit, proposed.DownloadLimit, proposed.CombinedRateLimit)
 		old.SetClientLinkRate(proposed.LinkRateLimit)
 		proposed = old
 	} else {

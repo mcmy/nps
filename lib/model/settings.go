@@ -43,6 +43,7 @@ type EntrySetting struct {
 
 // Settings shared by tunnels and hosts.
 var entrySettings = []EntrySetting{
+	{Field: "CombinedRateLimit", Form: "combined_rate_limit", Conf: "combined_rate_limit", Min0: true, Custom: true},
 	{Field: "Target.TargetStr", Form: "target", Conf: "target_addr", ConfList: true, Custom: true},
 	{Field: "Target.ProxyProtocol", Form: "proxy_protocol", Conf: "proxy_protocol", Custom: true},
 	{Field: "Target.LocalProxy", Form: "local_proxy", Custom: true},

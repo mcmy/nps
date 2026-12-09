@@ -1460,6 +1460,14 @@
 		<zh-CN>下行网速</zh-CN>
 		<en-US>Download Speed</en-US>
 	</lang>
+	<lang id="word-combinedratelimit">
+		<zh-CN>本条目双向合计上限（KiB/s）</zh-CN>
+		<en-US>Combined rate limit per entry (KiB/s)</en-US>
+	</lang>
+	<lang id="info-combinedratelimit">
+		<zh-CN>本条目的所有中转连接、上传和下载共用此上限。0 表示不限。</zh-CN>
+		<en-US>Shared by uploads and downloads across all relayed connections for this entry. 0 means unlimited.</en-US>
+	</lang>
 	<lang id="word-uploadlimit">
 		<zh-CN>上行限速</zh-CN>
 		<en-US>Upload Rate Limit</en-US>

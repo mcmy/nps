@@ -977,7 +977,7 @@ func (t *Tunnel) Clone() *Tunnel {
 
 func (t *Tunnel) Update(other *Tunnel) {
 	t.SetMaxConn(other.MaxConn)
-	t.SetRateLimits(other.UploadLimit, other.DownloadLimit)
+	t.SetCombinedRateLimits(other.UploadLimit, other.DownloadLimit, other.CombinedRateLimit)
 	t.Lock()
 	defer t.Unlock()
 	t.ServerIp = other.ServerIp
@@ -1228,7 +1228,7 @@ func (s *Host) Clone() *Host {
 
 func (s *Host) Update(h *Host) {
 	s.SetMaxConn(h.MaxConn)
-	s.SetRateLimits(h.UploadLimit, h.DownloadLimit)
+	s.SetCombinedRateLimits(h.UploadLimit, h.DownloadLimit, h.CombinedRateLimit)
 	s.Lock()
 	defer s.Unlock()
 	s.HeaderChange = h.HeaderChange
