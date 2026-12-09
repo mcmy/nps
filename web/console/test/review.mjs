@@ -17,8 +17,8 @@ export async function verifyModernReview(browser, panel) {
   const row = id => page.locator('#resource-' + id);
   const input = name => page.locator(`[name=${name}]`);
   const dialog = () => page.getByRole('dialog');
-  const editor = () => page.getByRole('tabpanel').filter({ has: page.locator('.workspace-editor') });
-  const group = name => editor().getByRole('button', { name, exact: true }).click();
+  const editor = () => dialog();
+  const group = name => editor().getByRole('tab', { name, exact: true }).click();
   const close = async () => {
     await dialog().getByRole('button', { name: '关闭', exact: true }).last().click();
     await dialog().waitFor({ state: 'detached' });
@@ -108,15 +108,15 @@ export async function verifyModernReview(browser, panel) {
     await group('配额');
     assert.equal(await input('time_limit').inputValue(), '2035-03-04T20:30:17');
     if (oldCompression) {
-      await group('网络');
+      await group(name === '隧道' ? '路由' : '请求处理');
       assert.deepEqual(await input('compress').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'snappy', 'zstd', 'off']);
       assert.equal(await input('compress').inputValue(), oldCompression);
       await input('compress').selectOption(newCompression);
     }
     if (name === '客户端') {
-      await group('安全');
       assert.equal(await input('config_conn_allow').inputValue(), '1');
       assert.equal(await input('shaping').count(), 0);
+      await group('安全');
       const link = await editor().getByRole('link', { name: '登记链接', exact: true }).getAttribute('href');
       assert.equal(link, '/manage/ip/register?key=review-registration');
       const registration = await page.context().newPage();
@@ -158,19 +158,18 @@ export async function verifyModernReview(browser, panel) {
 
   await nav('客户端');
   await button('新增').click();
-  await group('安全');
   assert.equal(await input('config_conn_allow').inputValue(), '1');
   assert.equal(await input('crypt').inputValue(), '1');
   await button('取消').click();
+  await dialog().waitFor({ state: 'detached' });
   await row(client).getByRole('button', { name: '编辑', exact: true }).click();
   await group('配额');
   await input('time_limit').fill('2036-01-01T20:00');
-  await group('安全');
+  await group('基础');
   await input('config_conn_allow').selectOption('0');
   await save('client/edit');
   assert.equal((await api('client/getclient', { id: client })).Flow.TimeLimit, '2036-01-01T20:00:00+08:00');
   await row(client).getByRole('button', { name: '编辑', exact: true }).click();
-  await group('安全');
   assert.equal(await input('config_conn_allow').inputValue(), '0');
   await group('配额');
   await input('time_limit').fill('');
@@ -252,7 +251,7 @@ export async function verifyModernReview(browser, panel) {
   await editor().getByLabel('搜索客户端').fill('review-remark-');
   await input('client_id').selectOption(String(client));
   await input('target').fill('127.0.0.1:9191');
-  await group('路由');
+  await group('请求处理');
   await page.getByLabel('匹配方式').selectOption('regex');
   await editor().getByLabel('匹配路径', { exact: true }).fill('^/review$');
   await editor().getByLabel('预览路径', { exact: true }).fill('/review');
@@ -264,12 +263,17 @@ export async function verifyModernReview(browser, panel) {
   assert.equal((await hit()).winner.id, saved.id);
   const source = row(saved.id).getByRole('button', { name: '拖动排序' });
   const target = row(regex).getByRole('button', { name: '拖动排序' });
-  await source.hover();
+  await page.waitForFunction(([first, second]) => {
+    const source = document.getElementById('resource-' + first);
+    const target = document.getElementById('resource-' + second);
+    return source && target && !!(source.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }, [saved.id, regex]);
+  // Bring both adjacent drag handles into view before the pointer starts moving.
+  await target.scrollIntoViewIfNeeded();
+  await source.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => !document.querySelector('.toast'));
   let moved = page.waitForResponse(response => response.url().endsWith('/api/v1/index/hostmove'));
-  await page.mouse.down();
-  await target.hover();
-  await target.hover();
-  await page.mouse.up();
+  await source.dragTo(target);
   await moved;
   assert.equal((await hit()).winner.id, regex);
   moved = page.waitForResponse(response => response.url().endsWith('/api/v1/index/hostmove'));
@@ -297,9 +301,10 @@ export async function verifyModernReview(browser, panel) {
   await dialog().getByText('/upstream/checked', { exact: true }).waitFor();
   await table.getByRole('button', { name: '在本站点覆盖', exact: true }).click();
   assert.equal(await input('host').inputValue(), child);
-  await group('路由');
+  await group('请求处理');
   assert.equal(await editor().getByLabel('匹配路径', { exact: true }).inputValue(), '^/inherited/(.*)$');
   await button('取消').click();
+  await dialog().waitFor({ state: 'detached' });
   await row(childRoute).getByRole('button', { name: '路由', exact: true }).click();
   await table.getByRole('row').filter({ hasText: '*.routes-review.example' }).getByRole('button', { name: '定位规则', exact: true }).click();
   await page.waitForFunction(id => document.activeElement?.id === `resource-${id}`, parent);

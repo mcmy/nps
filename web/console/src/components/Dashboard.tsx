@@ -7,7 +7,7 @@ import { formatBytes } from './ResourcePage';
 
 const POLL_INTERVAL_MS = 3000;
 
-export default function Dashboard({ discovery, notify, actions, active }: { actions: Map<string, ActionEntry>; discovery: Discovery; notify: (message: string, type?: 'success' | 'error') => void; active: boolean }) {
+export default function Dashboard({ discovery, notify, actions }: { actions: Map<string, ActionEntry>; discovery: Discovery; notify: (message: string, type?: 'success' | 'error') => void }) {
   const { language, t } = useI18n();
   const [data, setData] = useState<AnyRecord | null>(null);
   const [live, setLive] = useState(true);
@@ -50,12 +50,12 @@ export default function Dashboard({ discovery, notify, actions, active }: { acti
   }, [discovery, notify]);
 
   useEffect(() => {
-    if (!active || restartVersion !== null) return;
+    if (restartVersion !== null) return;
     if (firstLoad.current || live) void load(!firstLoad.current);
     if (!live || !discovery.session.is_admin) return;
     const timer = window.setInterval(() => void load(true), POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [active, load, live, discovery.session.is_admin, restartVersion]);
+  }, [load, live, discovery.session.is_admin, restartVersion]);
 
   useEffect(() => {
     if (restartVersion === null || !discovery.routes.overview) return;

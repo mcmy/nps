@@ -3,10 +3,11 @@ import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { fieldOptionLabel, fieldValue, resourceFields, visibleField, type Field, type Resource } from '../lib/resourceForms';
-import { proxyMode, resourceSpecs, tunnelModeDetails } from '../lib/resources';
+import { proxyMode, tunnelModeDetails } from '../lib/resources';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import RouteFields, { RoutePreview } from './RouteFields';
+import { Drawer } from './Overlay';
 
 export type ResourceTool = { kind: 'create' | 'edit' | 'launch' | 'routes'; id?: number; mode?: string; clientID?: string; host?: string; scheme?: string; location?: string };
 
@@ -17,7 +18,7 @@ type Props = {
   discovery: Discovery;
   notify: (message: string, type?: 'success' | 'error') => void;
   onClose: () => void;
-  onSaved: (mode: string) => void;
+  onSaved: () => void;
 };
 
 export default function ResourceEditor({ tool, resource, actions, discovery, notify, onClose, onSaved }: Props) {
@@ -151,7 +152,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           return;
         }
       }
-      onSaved(resource === 'tunnels' ? proxyMode(body.type, body.enable_http === '1', body.enable_socks5 === '1') : '');
+      onSaved();
     } catch (error) { notify((error as Error).message, 'error'); }
     finally { setBusy(false); }
   }
@@ -171,7 +172,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       for (let remaining = moves; remaining > 0; remaining--) {
         await actionRequest(actions, 'hosts', 'move', { id: savedID }, { dir: 'up' });
       }
-      onSaved('');
+      onSaved();
     } catch (error) {
       notify((error as Error).message, 'error');
       await previewHost(savedID)?.then(setPreview).catch(() => setPreview(null));
@@ -184,7 +185,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     notify(t('证书已填入表单'));
   }
 
-  const close = () => { if (savedID) onSaved(''); else onClose(); };
+  const close = () => { if (savedID) onSaved(); else onClose(); };
   const moves = Math.max(0, ...(preview?.warnings || []).filter((warning: AnyRecord) => warning.loses).map((warning: AnyRecord) => Number(warning.moves || 0)));
   const visibleClients = clients.some(client => String(client.Id) === selectedID) || !selectedID ? clients : [
     currentClient || { Id: selectedID }, ...clients,
@@ -203,8 +204,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   }
   const groupOrder: Record<Resource, string[]> = {
     clients: ['基础', '配额', '安全'],
-    tunnels: ['基础', '网络', '配额', '安全', '健康检查'],
-    hosts: ['基础', '路由', 'TLS', '网络', '配额', '安全', '健康检查'],
+    tunnels: ['基础', '路由', '配额', '安全', '健康检查'],
+    hosts: ['基础', '请求处理', 'TLS', '配额', '安全', '健康检查'],
   };
   const groupNames = groupOrder[resource].filter(name => groups.has(name));
   const activeGroup = groupNames.includes(group) ? group : '基础';
@@ -253,17 +254,37 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     </label>;
   };
 
-  return <section className="page-enter workspace-editor">
-    <header className="page-header"><div><h1>{t(savedID ? '规则已保存' : editing ? '编辑' : '新增')} · {t(resourceSpecs[resource].title)}</h1>
-      {tool.id && editing && <p>#{tool.id}</p>}</div></header>
-    <div className="panel workspace-body">
-    {savedID ? preview && <RoutePreview preview={preview} /> : !values ? <p role="status">{t('载入中')}</p> : <form id={formID} onSubmit={submit} onInvalidCapture={event => {
+  const titles = {
+    clients: ['新建客户端', '编辑客户端'],
+    tunnels: ['新建隧道', '编辑隧道'],
+    hosts: ['新建域名代理', '编辑域名代理'],
+  };
+  return <Drawer title={t(savedID ? '规则已保存' : titles[resource][editing ? 1 : 0])}
+    subtitle={tool.id && editing ? '#' + tool.id : t('填写配置后立即生效')} onClose={close} busy={busy}
+    footer={<>
+      <button className="btn" type="button" disabled={busy} onClick={close}>{t(savedID ? '返回列表' : '取消')}</button>
+      {!savedID && editing && resource !== 'clients' && actions.has(resource + ':create') &&
+        <button className="btn" type="button" disabled={busy} onClick={() => { if (resource === 'tunnels') set('port', ''); setCopying(true); }}>{t('复制为新资源')}</button>}
+      {savedID ? moves > 0 && actions.has('hosts:move') && <button className="btn primary" disabled={busy} onClick={() => void moveSavedRoute()}>{t('前移到冲突规则之前')}</button>
+        : <button className="btn primary" form={formID} type="submit" disabled={busy || !values || unsupportedMode}>{t(busy ? '保存中…' : '保存')}</button>}
+    </>}>
+    {savedID ? preview && <RoutePreview preview={preview} /> : !values ? <p role="status">{t('载入中')}</p> : <form id={formID} className="resource-form" onSubmit={submit} onInvalidCapture={event => {
       const invalid = (event.target as HTMLElement).closest<HTMLElement>('[data-editor-group]')?.dataset.editorGroup;
       if (invalid && invalid !== activeGroup) flushSync(() => setGroup(invalid));
     }}>
-      <div className="tabs" role="group" aria-label={t('表单分组')}>{groupNames.map(name => <button className={`tab ${activeGroup === name ? 'active' : ''}`}
-        type="button" key={name} aria-pressed={activeGroup === name} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>
-      {groupNames.map(name => <div className="tab-panel" key={name} hidden={activeGroup !== name} data-editor-group={name}>
+      <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        const index = groupNames.indexOf(activeGroup);
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? groupNames.length - 1 :
+          (index + (event.key === 'ArrowLeft' ? -1 : 1) + groupNames.length) % groupNames.length;
+        setGroup(groupNames[next]);
+        event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+      }}>{groupNames.map((name, index) => <button className={`tab ${activeGroup === name ? 'active' : ''}`}
+        type="button" role="tab" id={`${formID}-tab-${index}`} aria-controls={`${formID}-panel-${index}`}
+        key={name} aria-selected={activeGroup === name} tabIndex={activeGroup === name ? 0 : -1} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>
+      {groupNames.map((name, index) => <div className="tab-panel" role="tabpanel" id={`${formID}-panel-${index}`}
+        aria-labelledby={`${formID}-tab-${index}`} key={name} hidden={activeGroup !== name} data-editor-group={name}>
         <div className="form-grid">
       {name === '基础' && resource !== 'clients' && <><label className="field">{t('搜索客户端')}<input type="search" value={clientSearch} onChange={event => setClientSearch(event.target.value)} /></label>
         <label className="field">{t('客户端 ID')}
@@ -275,7 +296,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           {visibleClients.map(client => <option value={client.Id} key={client.Id}>{client.Id} · {client.Remark || client.WebUserName}</option>)}
         </select>
       </label></>}
-          {name === '路由' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
+          {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
           {name === 'TLS' && tls && <label className="field">{t('HTTPS 模式')}<select name="https_mode" value={values.https_mode} onChange={event => set('https_mode', event.target.value)}>
             <option value="proxy">{t('HTTPS 反向代理')}</option><option value="offload">{t('TLS 卸载')}</option><option value="passthrough">{t('TLS 透传')}</option>
           </select></label>}
@@ -287,7 +308,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           </select></label>}
           {groups.get(name)?.map(renderField)}
         </div>
-      {name === '路由' && <section className="editor-group">
+      {name === '请求处理' && <section className="editor-group">
         <label className="field">{t('预览路径')}<textarea value={samples} onChange={event => setSamples(event.target.value)} rows={2} placeholder={t('留空使用示例，每行可输入一个路径')} /></label>
         <div className="page-actions">
           <button type="button" className="btn" disabled={busy} onClick={() => void refreshPreview()}>{t('预览路由')}</button>
@@ -300,15 +321,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       </div>}
       </div>)}
     </form>}
-    </div>
-    <footer className="workspace-footer">
-      <button className="btn" type="button" disabled={busy} onClick={close}>{t(savedID ? '返回列表' : '取消')}</button>
-      {!savedID && editing && resource !== 'clients' && actions.has(resource + ':create') &&
-        <button className="btn" type="button" disabled={busy} onClick={() => { if (resource === 'tunnels') set('port', ''); setCopying(true); }}>{t('复制为新资源')}</button>}
-      {savedID ? moves > 0 && actions.has('hosts:move') && <button className="btn primary" disabled={busy} onClick={() => void moveSavedRoute()}>{t('前移到冲突规则之前')}</button>
-        : <button className="btn primary" form={formID} type="submit" disabled={busy || !values || unsupportedMode}>{t('保存')}</button>}
-    </footer>
-  </section>;
+  </Drawer>;
 }
 
 function applyHostRouteConditions(values: Record<string, string>) {

@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { verifyPasskeys } from './passkey.mjs';
-import { verifyLegacy, verifyTunnelModes, verifyWorkspace } from './workspace.mjs';
+import { verifyLegacy, verifyTunnelModes, verifyResources } from './resources.mjs';
 import { verifyModernReview } from './review.mjs';
 import { verifyLocalProxy } from './local-proxy.mjs';
 
@@ -77,7 +77,7 @@ async function verifyConsoles(browser, switchMode) {
   await visitor.locator('input[name=key]').waitFor();
   assert.equal((await visitor.request.get(registration + '/static/js/language.js')).status(), 404);
   await visitor.context().close();
-  const resources = await verifyWorkspace(browser, panel);
+  const resources = await verifyResources(browser, panel);
   await verifyTunnelModes(browser, panel, resources.clientID);
   await verifyModernReview(browser, panel);
   await verifyPasskeys(browser, panel, switchMode, async (request, password) => {

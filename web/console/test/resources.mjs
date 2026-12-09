@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function verifyWorkspace(browser, panel) {
+export async function verifyResources(browser, panel) {
   const page = await browser.newPage({ acceptDownloads: true });
   const forbidden = [];
   page.on('request', request => {
@@ -36,19 +36,36 @@ export async function verifyWorkspace(browser, panel) {
 
   const remark = 'browser-client';
   await page.getByRole('button', { name: '客户端', exact: true }).click();
-  await page.getByRole('button', { name: '新增', exact: true }).click();
-  await page.locator('input[name=remark]').fill(remark);
-  const draft = page.getByRole('tab', { name: '新增 · 客户端', exact: true });
-  assert.equal(await draft.getAttribute('aria-selected'), 'true');
-  await page.getByRole('tab', { name: '客户端', exact: true }).click();
-  await page.getByRole('table').waitFor();
-  await page.getByRole('tab', { name: '全局设置', exact: true }).click();
-  await draft.click();
-  assert.equal(await page.getByRole('tabpanel').locator('input[name=remark]').inputValue(), remark);
+  const listURL = page.url();
+  const newButton = page.getByRole('button', { name: '新增', exact: true });
+  const drawer = page.getByRole('dialog', { name: '新建客户端' });
+  await newButton.click();
+  await drawer.waitFor();
+  assert.equal(page.url(), listURL);
+  assert(await page.locator('.resource-clients table').isVisible());
+  assert.equal(await page.locator('main > nav, main [role=tablist]').count(), 0);
+  assert.equal(await page.locator('#root').evaluate(root => root.inert), true);
+  await page.waitForFunction(() => Math.abs(document.querySelector('.drawer').getBoundingClientRect().right - innerWidth) < 2);
+  const box = await drawer.boundingBox();
+  assert(box.x > 0);
+  assert(Math.abs(box.x + box.width - (await page.evaluate(() => innerWidth))) < 2);
+  const closeButton = drawer.locator('.drawer-head button');
+  await closeButton.focus();
+  await page.keyboard.press('Shift+Tab');
+  assert(await drawer.getByRole('button', { name: '保存', exact: true }).evaluate(button => button === document.activeElement));
+  await page.keyboard.press('Tab');
+  assert(await closeButton.evaluate(button => button === document.activeElement));
+  await drawer.locator('input[name=remark]').fill(remark);
+  await drawer.getByRole('tab', { name: '安全', exact: true }).click();
+  await drawer.getByRole('tab', { name: '安全', exact: true }).press('Home');
+  assert.equal(await drawer.getByRole('tab', { name: '基础', exact: true }).getAttribute('aria-selected'), 'true');
+  assert.equal(await drawer.locator('input[name=remark]').inputValue(), remark);
   saved = page.waitForResponse(response => response.url().endsWith('/client/add'));
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const client = await (await saved).json();
   assert.equal(client.status, 1, JSON.stringify(client));
+  await drawer.waitFor({ state: 'detached' });
+  assert(await newButton.evaluate(button => button === document.activeElement));
   await page.locator(`#resource-${client.id}`).getByRole('button', { name: '连接命令' }).click();
   await page.locator('select[name=run]').selectOption('docker');
   const npc = page.locator('[data-output=one]');
@@ -74,26 +91,74 @@ export async function verifyWorkspace(browser, panel) {
   await expand.click();
   assert.equal(await clientRow.getByRole('button', { name: '收起客户端信息' }).getAttribute('aria-expanded'), 'true');
   await clientRow.getByRole('button', { name: '查看详情' }).click();
-  await page.getByRole('tab', { name: `配置详情 · 客户端 #${client.id}` }).waitFor();
-  await page.getByRole('tabpanel').getByText(remark + '-edited', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '返回列表', exact: true }).click();
+  const details = page.getByRole('dialog', { name: '配置详情' });
+  await details.getByText(remark + '-edited', { exact: true }).waitFor();
+  await details.getByRole('button', { name: '关闭', exact: true }).last().click();
+  await details.waitFor({ state: 'detached' });
   await clientRow.getByRole('button', { name: '编辑' }).click();
-  await page.getByRole('tabpanel').locator('input[name=remark]').fill('discarded-draft');
+  const editor = page.getByRole('dialog', { name: '编辑客户端' });
+  await editor.locator('input[name=remark]').fill('discarded-draft');
   await page.getByRole('button', { name: '取消', exact: true }).click();
+  await editor.waitFor({ state: 'detached' });
   await clientRow.waitFor();
+  assert(await clientRow.getByRole('button', { name: '编辑' }).evaluate(button => button === document.activeElement));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '新增', exact: true }).click();
-  await draft.waitFor();
+  await drawer.waitFor();
+  await page.waitForFunction(() => Math.abs(document.querySelector('.drawer').getBoundingClientRect().right - innerWidth) < 2);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-  assert.equal(await draft.getAttribute('aria-selected'), 'true');
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  assert(Math.abs((await drawer.boundingBox()).width - 390) < 2);
+  await drawer.getByRole('tab', { name: '安全', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'detached' });
+  assert(await newButton.evaluate(button => button === document.activeElement));
   await page.setViewportSize({ width: 1280, height: 720 });
+
+  // The list stays mounted while its editor is open, including the current
+  // search, page size, page number and native scroll positions.
+  for (let i = 0; i < 12; i++) {
+    const response = await page.request.post(panel + '/api/v1/client/add', { form: { remark: 'drawer-page-' + i } });
+    assert.equal((await response.json()).status, 1);
+  }
+  const search = page.getByRole('textbox', { name: '搜索客户端', exact: true });
+  await search.fill('drawer-page-');
+  await page.getByRole('combobox', { name: '每页' }).selectOption('10');
+  await page.getByRole('button', { name: 'ID', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.resource-clients tbody tr[id^=resource-]').length === 10);
+  await page.getByRole('button', { name: '下一页', exact: true }).click();
+  await page.locator('.pagination strong').filter({ hasText: '2 / 2' }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.resource-clients tbody tr[id^=resource-]').length === 2);
+  const editRow = page.locator('.resource-clients tbody tr[id^=resource-]').first();
+  const editButton = editRow.getByRole('button', { name: '编辑' });
+  await editButton.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => ({
+    y: scrollY, left: document.querySelector('.resource-clients .table-wrap').scrollLeft,
+    search: document.querySelector('.resource-clients .search input').value,
+    url: location.href,
+  }));
+  await editButton.click();
+  const field = editor.locator('input[name=remark]');
+  const original = await field.inputValue();
+  await field.fill(original + '-saved');
+  const updated = page.waitForResponse(response => response.url().endsWith('/client/edit'));
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  assert.equal((await (await updated).json()).status, 1);
+  await editor.waitFor({ state: 'detached' });
+  await editRow.getByText(original + '-saved', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => ({
+    y: scrollY, left: document.querySelector('.resource-clients .table-wrap').scrollLeft,
+    search: document.querySelector('.resource-clients .search input').value,
+    url: location.href,
+  })), before);
+  assert.equal(await page.locator('.pagination strong').textContent(), '2 / 2');
+  assert.equal(await page.getByRole('combobox', { name: '每页' }).inputValue(), '10');
 
   await page.getByRole('button', { name: '隧道', exact: true }).click();
   await page.getByRole('button', { name: '新增', exact: true }).click();
   await page.locator('select[name=client_id]').selectOption(String(client.id));
   await page.locator('input[name=remark]').fill('browser-tunnel');
   await page.locator('input[name=port]').fill('0');
+  await page.getByRole('tab', { name: '路由', exact: true }).click();
   await page.locator('textarea[name=target]').fill('127.0.0.1:80');
   saved = page.waitForResponse(response => response.url().endsWith('/index/add'));
   await page.getByRole('button', { name: '保存', exact: true }).click();
@@ -107,9 +172,9 @@ export async function verifyWorkspace(browser, panel) {
   await page.locator('select[name=client_id]').selectOption(String(client.id));
   await page.locator('input[name=host]').fill(host);
   await page.locator('textarea[name=target]').fill('127.0.0.1:80');
-  await page.getByRole('button', { name: '路由', exact: true }).click();
+  await page.getByRole('tab', { name: '请求处理', exact: true }).click();
   await page.getByLabel('匹配方式').selectOption('exact');
-  await page.getByRole('tabpanel').getByLabel('匹配路径', { exact: true }).fill('/');
+  await page.getByRole('dialog').getByLabel('匹配路径', { exact: true }).fill('/');
   const preview = page.waitForResponse(response => response.url().endsWith('/index/hostpreview'));
   await page.getByRole('button', { name: '预览路由', exact: true }).click();
   assert.equal((await (await preview).json()).data.location, '= /');
@@ -170,15 +235,16 @@ export async function verifyTunnelModes(browser, panel, clientID) {
     await page.locator('#auth-password').fill('console-fixture');
     await page.locator('button[type=submit]').click();
     await page.getByRole('button', { name: '隧道', exact: true }).click();
-    const panelBody = () => page.getByRole('tabpanel');
+    const panelBody = () => page.getByRole('dialog');
     const input = name => panelBody().locator(`[name=${name}]`);
     const button = name => panelBody().getByRole('button', { name, exact: true });
-    const group = name => button(name).click();
+    const group = name => panelBody().getByRole('tab', { name, exact: true }).click();
     const save = async action => {
       const pending = page.waitForResponse(response => response.url().endsWith('/index/' + action));
       await button('保存').click();
       const json = await (await pending).json();
       assert.equal(json.status, 1, JSON.stringify(json));
+      await panelBody().waitFor({ state: 'detached' });
       return json.id;
     };
     const read = async id => {
@@ -192,7 +258,7 @@ export async function verifyTunnelModes(browser, panel, clientID) {
     if (bootstrap.features.transparent_tcp) expected.push('tcpTrans');
 
     for (const mode of expected) {
-      await button('新增').click();
+      await page.getByRole('button', { name: '新增', exact: true }).click();
       await input('type').first().waitFor();
       const options = await input('type').evaluateAll(items => items.map(item => [item.value, item.labels[0].textContent.trim()]));
       assert.deepEqual(options.map(([value]) => value), expected);
@@ -202,28 +268,35 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       await input('remark').fill('mode-' + mode);
       if (mode === 'secret') {
         assert.equal(await input('port').count(), 0);
+        await group('安全');
         await input('password').fill('fixture-secret-mode');
+        await group('路由');
         await input('target_type').selectOption('udp');
         await input('no_relay').selectOption('1');
       } else {
         await input('port').fill('0');
         await input('server_ip').fill('127.0.0.1');
       }
+      await group('路由');
       if (['tcp', 'udp', 'secret'].includes(mode)) await input('target').fill('127.0.0.1:9000');
       else assert.equal(await input('target').count(), 0);
       const proxy = ['mixProxy', 'httpProxy', 'socks5'].includes(mode);
       if (proxy || mode === 'secret') {
+        await group('安全');
         const acl = await input('dest_acl_mode').locator('option').allTextContents();
         assert.deepEqual(acl, ['禁用', '白名单', '黑名单']);
         await input('dest_acl_mode').selectOption('1');
         await input('dest_acl_rules').fill('127.0.0.1');
       }
-      if (mode === 'mixProxy') await input('enable_socks5').selectOption('0');
+      if (mode === 'mixProxy') {
+        await group('路由');
+        await input('enable_socks5').selectOption('0');
+      }
       if (proxy) {
         await group('安全');
         await input('auth').fill('fixture-user:fixture-password');
       }
-      await group('网络');
+      await group('路由');
       const compression = await input('compress').locator('option').allTextContents();
       assert.deepEqual(compression, ['继承客户端设置', 'Snappy', 'Zstandard', '禁用']);
       if (mode === 'udp' || mode === 'tcpTrans') {
@@ -249,15 +322,22 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       const row = page.locator('#resource-' + id);
       await row.getByRole('button', { name: '编辑', exact: true }).click();
       assert.equal(await panelBody().locator('input[name=type]:checked').inputValue(), mode === 'mixProxy' ? 'httpProxy' : mode);
-      if (mode === 'secret') await input('no_relay').selectOption('0');
+      if (mode === 'secret') {
+        await group('路由');
+        await input('no_relay').selectOption('0');
+      }
       if (mode === 'mixProxy') {
         await panelBody().locator('input[name=type][value=mixProxy]').check();
+        await group('路由');
         assert.equal(await input('enable_socks5').inputValue(), '0');
         await input('enable_http').selectOption('0');
         await input('enable_socks5').selectOption('1');
       }
-      if (proxy || mode === 'secret') await input('dest_acl_mode').selectOption('2');
-      await group('网络');
+      if (proxy || mode === 'secret') {
+        await group('安全');
+        await input('dest_acl_mode').selectOption('2');
+      }
+      await group('路由');
       assert.equal(await input('compress').inputValue(), '');
       await input('compress').selectOption('off');
       await save('edit');

@@ -8,7 +8,6 @@ const english: Record<string, string> = {
   '搜索客户端': 'Search clients',
   '已创建 {n} 条隧道': 'Created {n} tunnels',
   '继承客户端设置': 'Inherit client setting',
-  '工作区': 'Workspace',
   '表单分组': 'Form sections',
   '展开客户端信息': 'Expand client information',
   '收起客户端信息': 'Collapse client information',

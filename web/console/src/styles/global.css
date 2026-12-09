@@ -637,23 +637,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .column-picker > div { position: absolute; z-index: 5; right: 0; min-width: 12rem; padding: .5rem; }
 .column-picker label { display: flex; gap: .5rem; padding: .3rem; }
 
-.workspace-tabs { position: sticky; top: 68px; z-index: 19; padding-inline: clamp(20px, 3vw, 42px); background: var(--surface); }
-.workspace-tab-list { display: flex; gap: 2px; }
-.workspace-tab { display: flex; align-items: center; position: relative; }
-.workspace-tab .tab { padding-right: 3px; }
-.workspace-tab.active { color: var(--brand-strong); }
-.workspace-tab.active .tab { color: inherit; }
-.workspace-tab.active::after { content: ''; position: absolute; height: 2px; inset: auto 6px 0; background: var(--brand); pointer-events: none; }
-.workspace-tab-list > .tab.active::after { bottom: 0; }
-.workspace-close { border: 0; background: transparent; color: var(--muted); width: 30px; height: 32px; display: grid; place-items: center; cursor: pointer; border-radius: var(--radius); }
-.workspace-close:hover { background: var(--surface-3); color: var(--text); }
-.workspace-editor { max-width: 1060px; }
-.workspace-body { padding: 20px; min-width: 0; }
-.workspace-body > form > .tabs { margin: -12px 0 4px; }
-.workspace-body .field small { color: var(--muted); }
-.workspace-body .detail-grid dd { overflow-wrap: anywhere; }
-.workspace-body > .row-actions { flex-wrap: wrap; margin-top: 16px; }
-.workspace-footer { position: sticky; bottom: 0; z-index: 5; padding: 12px 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; background: var(--bg); }
+.drawer .detail-grid dd { overflow-wrap: anywhere; }
+.drawer .detail-sections > .row-actions { flex-wrap: wrap; }
+.drawer-foot { flex-wrap: wrap; }
+.drawer-body { overscroll-behavior: contain; min-height: 0; }
+.resource-form > .tabs { position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.resource-form .form-grid > label.field { display: flex; flex-direction: column; gap: 7px; font-size: 12px; font-weight: 650; }
+.resource-form .form-grid > label.field input, .resource-form .form-grid > label.field select, .resource-form .form-grid > label.field textarea { font-size: 16px; font-weight: 400; }
+.resource-form .mode-field > span { display: block; font-size: 12px; font-weight: 650; margin-bottom: 7px; }
+body:has(.drawer-backdrop) .toast-region { left: 18px; right: auto; }
+@media (max-width: 1180px) {
+  body:has(.drawer-backdrop) .toast-region { left: auto; right: 18px; bottom: 92px; max-height: 25vh; overflow: hidden; }
+}
 .client-cell { display: flex; align-items: center; gap: 5px; }
 .client-expand { border-color: transparent; background: transparent; flex: 0 0 auto; width: 30px; min-height: 30px; }
 .client-expand svg { transform: rotate(-90deg); }
@@ -679,8 +674,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .security-guide li { display: list-item; padding-inline-start: 4px; }
 
 @media (max-width: 600px) {
-  .workspace-tabs { top: 60px; padding-inline: 14px; }
-  .workspace-body { padding: 12px; }
+  .drawer-foot .btn { white-space: normal; }
   .resource-page .page-header { flex-direction: column; gap: 10px; margin-bottom: 14px; }
   .resource-page .page-actions { justify-content: flex-start; }
   .traffic-panel .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

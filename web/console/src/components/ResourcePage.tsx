@@ -1,5 +1,5 @@
 import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, Eye, Filter, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RefreshCw, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { creatableTunnelModes, proxyMode, tunnelModeOptions, type ResourceSpec } from '../lib/resources';
@@ -15,20 +15,12 @@ interface Props {
   discovery: Discovery;
   actions: Map<string, ActionEntry>;
   spec: ResourceSpec;
-  pageActive: boolean;
-  selectedView: string;
-  views: ResourceWorkspace[];
-  onOpen: (view: ResourceWorkspace) => void;
-  onClose: (view: ResourceWorkspace) => void;
   notify: (message: string, type?: 'success' | 'error') => void;
 }
 
-type WorkspaceBase = { key: string; page: ResourceSpec['resource']; label: string; itemID?: number };
-export type ResourceWorkspace = WorkspaceBase & ({ tool: ResourceTool } | { details: AnyRecord });
-
 const routeDragType = 'application/x-nps-route';
 
-export default function ResourcePage({ discovery, actions, spec, notify, pageActive, selectedView, views, onOpen, onClose }: Props) {
+export default function ResourcePage({ discovery, actions, spec, notify }: Props) {
   const { language, t } = useI18n();
   const [items, setItems] = useState<AnyRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,13 +35,16 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
   const [locateID, setLocateID] = useState(0);
   const [dragID, setDragID] = useState(0);
   const performing = useRef(false);
+  const listRequest = useRef(0);
+  const focusedBeforeRefresh = useRef<HTMLElement | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const pings = useRef(new Set<number>());
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [qrClient, setQRClient] = useState<AnyRecord | null>(null);
   const [tool, setTool] = useState<ResourceTool | null>(null);
+  const [details, setDetails] = useState<AnyRecord | null>(null);
   const [routeHost, setRouteHost] = useState('');
   const [expandedClients, setExpandedClients] = useState<Set<number>>(new Set());
-  const listActive = pageActive && selectedView === spec.resource;
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState(true);
   const [columnKeys, setColumnKeys] = useState<string[]>(() => {
@@ -72,10 +67,11 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
   const clientManagement = spec.resource !== 'clients' || discovery.session.is_admin;
   const has = useCallback((action: string) => actions.has(`${spec.resource}:${action}`) &&
     (clientManagement || !['status', 'delete', 'clear', 'kick', 'upgrade'].includes(action)), [actions, clientManagement, spec.resource]);
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async (silent = false, preserveRows = false) => {
     const entry = actions.get(`${spec.resource}:list`);
     if (!entry) return;
-    if (!silent) setLoading(true);
+    const generation = ++listRequest.current;
+    if (!silent && !preserveRows) setLoading(true);
     try {
       const localFilter = spec.resource === 'hosts';
       const offset = (page - 1) * pageSize;
@@ -85,6 +81,10 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
       if (clientFilter && (spec.resource === 'tunnels' || spec.resource === 'hosts')) params.set('client_id', clientFilter);
       if (spec.resource === 'tunnels') params.set('type', tunnelMode || 'all');
       const data = await request<ResourceList | AnyRecord[]>(`${entry.path}?${params}`, { method: entry.method });
+      if (generation !== listRequest.current) return;
+      if (preserveRows && document.activeElement instanceof HTMLElement && document.activeElement.closest('.resource-page')) {
+        focusedBeforeRefresh.current = document.activeElement;
+      }
       if (spec.resource === 'clients') setTraffic(Array.isArray(data) ? undefined : (data as AnyRecord).traffic);
       const list = Array.isArray(data) ? data : Array.isArray(data.items) ? data.items : Array.isArray((data as AnyRecord).rows) ? (data as AnyRecord).rows : [];
       const rows: AnyRecord[] = list.filter(Boolean).map((item: AnyRecord) => adaptLegacyItem(spec.resource, normalizeLegacyKeys(item) as AnyRecord));
@@ -109,14 +109,21 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
         setTotal(Array.isArray(data) ? list.length : Number(data.total ?? list.length));
       }
       if (!silent) setSelected(new Set());
-    } catch (error) { if (!silent) notify((error as Error).message, 'error'); }
-    finally { if (!silent) setLoading(false); }
+    } catch (error) { if (!silent && generation === listRequest.current) notify((error as Error).message, 'error'); }
+    finally { if (generation === listRequest.current) setLoading(false); }
   }, [actions, clientFilter, hostOnline, hostEnabled, tunnelMode, notify, order, page, pageSize, search, sort, spec.resource]);
 
+  useLayoutEffect(() => {
+    const previous = focusedBeforeRefresh.current;
+    focusedBeforeRefresh.current = null;
+    if (previous && !previous.isConnected && document.activeElement === document.body) {
+      searchInput.current?.focus({ preventScroll: true });
+    }
+  }, [items]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), search ? 250 : 0); return () => window.clearTimeout(timer); }, [load, search]);
   useEffect(() => {
-    if (pageActive) updateHashQuery(spec.resource, { page, limit: pageSize, sort, order, client_id: clientFilter, mode: modeFilter, search });
-  }, [clientFilter, modeFilter, order, page, pageActive, pageSize, search, sort, spec.resource]);
+    updateHashQuery(spec.resource, { page, limit: pageSize, sort, order, client_id: clientFilter, mode: modeFilter, search });
+  }, [clientFilter, modeFilter, order, page, pageSize, search, sort, spec.resource]);
   useEffect(() => {
     function syncQuery() {
       if (window.location.hash.split('?')[0] !== '#/' + spec.resource) return;
@@ -133,19 +140,19 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
     return () => window.removeEventListener('hashchange', syncQuery);
   }, [spec.resource]);
   useEffect(() => {
-    if (!live || !listActive || tool || confirm) return;
+    if (!live || tool || details || qrClient || confirm) return;
     const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 5000);
     return () => window.clearInterval(timer);
-  }, [live, load, tool, listActive, confirm]);
+  }, [live, load, tool, details, qrClient, confirm]);
   useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify(columnKeys)); }, [columnKeys, spec.resource]);
   useEffect(() => {
-    if (!locateID || loading || tool || !listActive) return;
+    if (!locateID || loading || tool || details) return;
     const row = document.getElementById(`resource-${locateID}`);
     if (!row) return;
     row.scrollIntoView({ block: 'center' });
     row.focus({ preventScroll: true });
     setLocateID(0);
-  }, [items, loading, locateID, tool, listActive]);
+  }, [items, loading, locateID, tool, details]);
   useEffect(() => {
     if (spec.resource === 'clients') return;
     let active = true;
@@ -193,12 +200,12 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
     (tunnelMode !== 'tcpTrans' || discovery.features.transparent_tcp) ? tunnelMode : 'tcp';
 
   function openEditor(editor: ResourceTool) {
-    const key = [spec.resource, editor.kind, editor.id || '', editor.host || '', editor.location || '', editor.clientID || '', editor.mode || ''].map(encodeURIComponent).join('-');
-    onOpen({ key, page: spec.resource, label: editor.kind === 'edit' ? '编辑' : '新增', itemID: editor.id, tool: editor });
+    setDetails(null);
+    setTool(editor);
   }
 
   function openItem(item: AnyRecord) {
-    onOpen({ key: spec.resource + '-details-' + item.id, page: spec.resource, label: '配置详情', itemID: item.id, details: item });
+    setDetails(item);
   }
 
   async function runAction() {
@@ -293,9 +300,7 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
   const allFilteredSelected = selectable.length > 0 && selectable.every(item => selected.has(Number(item.id)));
   const pingable = items.filter(item => item.is_connect && resourceID(item) > 0);
 
-  return <>
-    <div role="tabpanel" id={`panel-${spec.resource}`} aria-labelledby={`tab-${spec.resource}`} hidden={!listActive}>
-    <div className={`page-enter resource-page resource-${spec.resource}`}>
+  return <div className={`page-enter resource-page resource-${spec.resource}`}>
     <header className="page-header"><div><h1>{t(spec.title)}</h1><p>{t(spec.description)}</p></div><div className="page-actions">
       <button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')}><RefreshCw /></button>
       <button className="btn" aria-pressed={live} onClick={() => setLive(value => !value)}>{t(live ? '暂停刷新' : '恢复刷新')}</button>
@@ -320,7 +325,7 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
         <DetailRow label={t('全局速率上限')} value={traffic.limit ? formatBytes(traffic.limit) + '/s' : t('无限制')} />
       </dl>
     </details>}
-    <div className="toolbar"><div className="search"><Search /><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} aria-label={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} /></div>
+    <div className="toolbar"><div className="search"><Search /><input ref={searchInput} value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} aria-label={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} /></div>
       {(spec.resource === 'tunnels' || spec.resource === 'hosts') && <label className="toolbar-filter"><Filter size={14} /><input value={clientFilter} onChange={event => { setClientFilter(event.target.value); setPage(1); }} placeholder={t('客户端 ID')} aria-label={t('客户端 ID')} inputMode="numeric"
         list={spec.resource === 'hosts' ? 'host-clients' : undefined} /></label>}
       {spec.resource === 'hosts' && <datalist id="host-clients">{hostClients.map(client => <option key={client.id} value={client.id}>{client.remark}</option>)}</datalist>}
@@ -357,7 +362,7 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
           const dragged = dragID ? peers.findIndex(row => row.id === dragID) : -1;
           const routeLink = site && siteURL(site, item.scheme, network, item.location);
           const expanded = expandedClients.has(item.id);
-          return <Fragment key={item.id}><tr id={listActive ? `resource-${item.id}` : undefined} tabIndex={-1} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined}
+          return <Fragment key={item.id}><tr id={`resource-${item.id}`} tabIndex={-1} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined}
             onDragOver={peer >= 0 ? event => {
               if (event.dataTransfer.types.includes(routeDragType)) event.preventDefault();
             } : undefined}
@@ -435,32 +440,18 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
     <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><label>{t('每页')}<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ArrowUp className="rotate-90" /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ArrowDown className="rotate-90" /></button></div>
-    </div>
-    </div>
-    {views.map(view => {
-      const active = pageActive && selectedView === view.key;
-      const close = () => onClose(view);
-      return <div key={view.key} role="tabpanel" id={`panel-${view.key}`} aria-labelledby={`tab-${view.key}`} hidden={!active}>
-        {'details' in view ? <ResourceDetails spec={spec} initial={view.details} actions={actions} active={active}
-          allowClear={has('clear') && (mutable(view.details) || localClient(view.details))}
-          allowEdit={has('update') && (mutable(view.details) || localClient(view.details))}
-          notify={notify} onChanged={() => void load()} onClose={close}
-          onEdit={() => openEditor({ kind: 'edit', id: view.itemID })}
-          onLaunch={() => setTool({ kind: 'launch', id: view.itemID })} />
-          : <ResourceEditor tool={view.tool} resource={spec.resource} discovery={discovery} actions={actions}
-            notify={notify} onClose={close} onSaved={mode => {
-              close();
-              if (spec.resource === 'tunnels' && tunnelMode && tunnelMode !== mode &&
-                  !(tunnelMode === 'mixProxy' && ['httpProxy', 'socks5'].includes(mode))) {
-                setModeFilter(mode);
-                setPage(1);
-              } else {
-                void load();
-              }
-            }} />}
-      </div>;
-    })}
-    {pageActive && <>
+    {details && <ResourceDetails spec={spec} initial={details} actions={actions}
+      allowClear={has('clear') && (mutable(details) || localClient(details))}
+      allowEdit={has('update') && (mutable(details) || localClient(details))}
+      notify={notify} onChanged={() => void load(false, true)} onClose={() => setDetails(null)}
+      onEdit={() => openEditor({ kind: 'edit', id: details.id })}
+      onLaunch={() => { setDetails(null); setTool({ kind: 'launch', id: details.id }); }} />}
+    {(tool?.kind === 'create' || tool?.kind === 'edit') &&
+      <ResourceEditor tool={tool} resource={spec.resource} discovery={discovery} actions={actions}
+        notify={notify} onClose={() => setTool(null)} onSaved={() => {
+          setTool(null);
+          void load(false, true);
+        }} />}
     {tool?.kind === 'routes' && <HostRoutes actions={actions} hostname={routeHost} scheme={tool.scheme}
       clientID={clientFilter} onChanged={() => void load()} onClose={() => setTool(null)}
       onOverride={(host, scheme, location) => { setTool(null); openEditor({ kind: 'create', host, scheme, location, clientID: clientFilter }); }}
@@ -477,20 +468,19 @@ export default function ResourcePage({ discovery, actions, spec, notify, pageAct
     {tool?.kind === 'launch' && <LaunchEditor resource={spec.resource} discovery={discovery} actions={actions} id={tool.id!} notify={notify} onClose={() => setTool(null)} />}
     {qrClient && <ClientQRCodeDrawer item={qrClient} actions={actions} onClose={() => setQRClient(null)} notify={notify} />}
     {confirm && <ConfirmDialog title={confirm.title} message={batchProgress ? t('处理中') + ' ' + batchProgress : confirm.message} danger={confirm.danger} busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void runAction()} />}
-    </>}
-  </>;
+  </div>;
 }
 
-function ResourceDetails({ spec, initial, actions, active, allowClear, allowEdit, notify, onChanged, onLaunch, onEdit, onClose }: {
+function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify, onChanged, onLaunch, onEdit, onClose }: {
   spec: ResourceSpec; initial: AnyRecord; actions: Map<string, ActionEntry>; notify: Props['notify'];
-  active: boolean; allowClear: boolean; allowEdit: boolean;
+  allowClear: boolean; allowEdit: boolean;
   onChanged: () => void; onLaunch: () => void; onEdit: () => void; onClose: () => void;
 }) {
   const { t } = useI18n();
   const [item, setItem] = useState(initial);
   const [switches, setSwitches] = useState<AnyRecord>({});
   useEffect(() => {
-    if (!active || !actions.has(spec.resource + ':read') || spec.resource === 'tunnels' && (initial.generated || initial.read_only || initial.mode === 'service')) return;
+    if (!actions.has(spec.resource + ':read') || spec.resource === 'tunnels' && (initial.generated || initial.read_only || initial.mode === 'service')) return;
     let current = true;
     void actionRequest(actions, spec.resource, 'read', { id: initial.id })
       .then(data => {
@@ -500,7 +490,7 @@ function ResourceDetails({ spec, initial, actions, active, allowClear, allowEdit
       })
       .catch(error => { if (current) notify((error as Error).message, 'error'); });
     return () => { current = false; };
-  }, [actions, active, initial, notify, spec.resource]);
+  }, [actions, initial, notify, spec.resource]);
   const canLaunch = spec.resource === 'clients' && item.id > 0 || spec.resource === 'tunnels' && item.mode === 'secret';
   const fields = ['verify_key', 'local_addr', 'install_id', 'platform', 'version', 'last_online_time', 'service_kind',
     'target_type', 'location_kind', 'effective_rank', 'regex_rank', 'inherited_by', 'now_conn', 'upload_rate', 'download_rate'];
@@ -509,29 +499,15 @@ function ResourceDetails({ spec, initial, actions, active, allowClear, allowEdit
     [['http', 'http_proxy', '启用 HTTP 代理'], ['socks5', 'socks5_proxy', '启用 SOCKS5']] : [];
   const clearModes: Array<[string, string]> = [['flow', '重置流量'], ['flow_limit', '清除流量上限'], ['time_limit', '清除到期限制']];
   if (spec.resource === 'clients') clearModes.push(['rate_limit', '清除速率上限'], ['conn_limit', '清除连接数限制'], ['tunnel_limit', '清除隧道数限制']);
-  return <section className="page-enter workspace-editor">
-    <header className="page-header"><div><h1>{t('配置详情')}</h1><p>{t(spec.title)} #{item.id}</p></div>
-      <div className="page-actions">{canLaunch && <button className="btn" onClick={onLaunch}>{t('连接命令')}</button>}
-        {allowEdit && <button className="btn" onClick={onEdit}><Edit3 />{t('编辑')}</button>}
-        <button className="btn" onClick={onClose}>{t('返回列表')}</button>
-      </div>
-    </header>
-    <div className="panel workspace-body">
-    <dl className="detail-grid">{spec.columns.map(column => <DetailRow key={column.key} label={t(column.label)}
-      value={renderCell(item, column.key, column.kind, t)} />)}
-      {fields.filter(key => item[key] !== undefined && item[key] !== '').map(key => <DetailRow key={key} label={t(key)} value={String(item[key])} />)}
-      {spec.resource === 'hosts' && item.scheme !== 'http' && <DetailRow label={t('HTTPS 模式')}
-        value={t(item.https_just_proxy ? 'TLS 透传' : item.tls_offload ? 'TLS 卸载' : 'HTTPS 反向代理')} />}
-    </dl>
-    <RouteWarnings entries={item.route_warnings} />
-    {item.connection_history && <details className="editor-group"><summary>{t('连接历史')}</summary>
-      <pre className="console-output">{JSON.stringify(item.connection_history, null, 2)}</pre></details>}
-    {item.link && <details className="editor-group"><summary>{t('连接详情')}</summary>
-      <pre className="console-output">{JSON.stringify(item.link, null, 2)}</pre></details>}
-    {item.shaped && <details className="editor-group"><summary>{t('流量整形')}</summary>
-      <pre className="console-output">{JSON.stringify(item.shaped, null, 2)}</pre></details>}
-    {toggleModes.length > 0 && actions.has(spec.resource + ':start') && actions.has(spec.resource + ':stop') && <div className="row-actions">
-      {toggleModes.map(([mode, field, label]) => <button className="btn" key={mode} aria-pressed={!!(switches[field] ?? item[field])} disabled={pending}
+  const canToggle = toggleModes.length > 0 && actions.has(spec.resource + ':start') && actions.has(spec.resource + ':stop');
+  return <Drawer title={t('配置详情')} subtitle={`${t(spec.title)} #${item.id}`} onClose={onClose} busy={pending} footer={<>
+    <button className="btn" disabled={pending} onClick={onClose}>{t('关闭')}</button>
+    {canLaunch && <button className="btn" disabled={pending} onClick={onLaunch}>{t('连接命令')}</button>}
+    {allowEdit && <button className="btn primary" disabled={pending} onClick={onEdit}><Edit3 />{t('编辑')}</button>}
+    </>}>
+    <div className="detail-sections">
+    {(canToggle || allowClear) && <section className="detail-section"><h3>{t('快捷控制')}</h3><div className="control-list">
+      {canToggle && toggleModes.map(([mode, field, label]) => <button className="control-item" key={mode} aria-label={t(label)} aria-pressed={!!(switches[field] ?? item[field])} disabled={pending}
         onClick={async () => {
           setPending(true);
           try {
@@ -541,19 +517,34 @@ function ResourceDetails({ spec, initial, actions, active, allowClear, allowEdit
             onChanged();
           } catch (error) { notify((error as Error).message, 'error'); }
           finally { setPending(false); }
-        }}>{t(label)}</button>)}
-    </div>}
-    {allowClear && <div className="row-actions">
-      {clearModes.map(([mode, label]) => <button className="btn" key={mode} onClick={async () => {
+        }}><span>{t(label)}</span><small className={`badge ${(switches[field] ?? item[field]) ? 'ok' : 'off'}`}>{t((switches[field] ?? item[field]) ? '已启用' : '已停用')}</small>{(switches[field] ?? item[field]) ? <Square /> : <Play />}</button>)}
+      {allowClear && clearModes.map(([mode, label]) => <button className="control-item" key={mode} disabled={pending} onClick={async () => {
         if (!window.confirm(t(label))) return;
+        setPending(true);
         try {
           notify((await actionRequest(actions, spec.resource, 'clear', { id: item.id }, { mode })).msg);
           onChanged();
         } catch (error) { notify((error as Error).message, 'error'); }
-      }}>{t(label)}</button>)}
-    </div>}
+        finally { setPending(false); }
+      }}><span>{t(label)}</span><RotateCcw /></button>)}
+    </div></section>}
+    <section className="detail-section"><h3>{t('运行状态')}</h3>
+    <dl className="detail-grid">{spec.columns.map(column => <DetailRow key={column.key} label={t(column.label)}
+      value={renderCell(item, column.key, column.kind, t)} />)}
+      {fields.filter(key => item[key] !== undefined && item[key] !== '').map(key => <DetailRow key={key} label={t(key)} value={String(item[key])} />)}
+      {spec.resource === 'hosts' && item.scheme !== 'http' && <DetailRow label={t('HTTPS 模式')}
+        value={t(item.https_just_proxy ? 'TLS 透传' : item.tls_offload ? 'TLS 卸载' : 'HTTPS 反向代理')} />}
+    </dl>
+    </section>
+    <RouteWarnings entries={item.route_warnings} />
+    {item.connection_history && <details className="editor-group"><summary>{t('连接历史')}</summary>
+      <pre className="console-output">{JSON.stringify(item.connection_history, null, 2)}</pre></details>}
+    {item.link && <details className="editor-group"><summary>{t('连接详情')}</summary>
+      <pre className="console-output">{JSON.stringify(item.link, null, 2)}</pre></details>}
+    {item.shaped && <details className="editor-group"><summary>{t('流量整形')}</summary>
+      <pre className="console-output">{JSON.stringify(item.shaped, null, 2)}</pre></details>}
     </div>
-  </section>;
+  </Drawer>;
 }
 
 function ClientQRCodeDrawer({ item, actions, notify, onClose }: { item: AnyRecord; actions: Map<string, ActionEntry>; notify: (message: string, type?: 'success' | 'error') => void; onClose: () => void }) {
