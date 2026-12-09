@@ -42,11 +42,16 @@ type PacketAdmission struct {
 }
 
 func (a PacketAdmission) Allow(n int) bool {
-	if n <= 0 {
-		return true
-	}
+	_, ok := a.Admit(n)
+	return ok
+}
+
+// Admit returns a monotonic queue timestamp when a limit applies. An
+// unlimited packet has a zero timestamp and needs no per-packet clock read.
+func (a PacketAdmission) Admit(n int) (time.Time, bool) {
 	var paid [4]*packetGeneration
 	var costs [4]int64
+	var stamp time.Time
 	var now int64
 	for i, gate := range a.gates {
 		if gate == nil {
@@ -56,8 +61,12 @@ func (a PacketAdmission) Allow(n int) bool {
 		if g == nil {
 			continue
 		}
-		if now == 0 {
-			now = time.Since(packetClock).Nanoseconds()
+		if stamp.IsZero() {
+			stamp = time.Now()
+			now = stamp.Sub(packetClock).Nanoseconds()
+		}
+		if n <= 0 {
+			return stamp, true
 		}
 		cost := 1 + (int64(n)*int64(time.Second)-1)/g.bps
 		for {
@@ -68,7 +77,7 @@ func (a PacketAdmission) Allow(n int) bool {
 						prev.debt.Add(-costs[j])
 					}
 				}
-				return false
+				return time.Time{}, false
 			}
 			if g.debt.CompareAndSwap(old, max(old, now-packetBurst)+cost) {
 				paid[i], costs[i] = g, cost
@@ -76,7 +85,18 @@ func (a PacketAdmission) Allow(n int) bool {
 			}
 		}
 	}
-	return true
+	return stamp, true
+}
+
+// Limited reports whether the currently published ingress policy has any
+// positive limit. No clocks, allocation, or mutations are needed.
+func (a PacketAdmission) Limited() bool {
+	for _, gate := range a.gates {
+		if gate != nil && gate.current.Load() != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // PeerPacketAdmission protects a client-to-client relay's incoming UDP
@@ -105,11 +125,16 @@ type visitorIngress struct {
 // NewVisitorIngress drops excess uploads before the socket reader dispatches
 // them into per-session queues. Downloads are paced by the session.
 func NewVisitorIngress(pc net.PacketConn, client *Rate, entry *Directional) net.PacketConn {
+	return &visitorIngress{PacketConn: pc, admission: VisitorPacketAdmission(client, entry)}
+}
+
+// VisitorPacketAdmission is the policy of packets entering a server task.
+func VisitorPacketAdmission(client *Rate, entry *Directional) PacketAdmission {
 	a := PacketAdmission{gates: [4]*packetGate{&globalPackets, packetGateOf(client)}}
 	if entry != nil {
 		a.gates[2] = &entry.uploadPackets
 	}
-	return &visitorIngress{PacketConn: pc, admission: a}
+	return a
 }
 
 func (c *visitorIngress) ReadFrom(p []byte) (int, net.Addr, error) {
