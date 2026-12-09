@@ -243,7 +243,7 @@ func TestManagedClientLink(t *testing.T) {
 			})
 		}
 
-		var seen [8]int
+		var seen [12]int
 		probeEvery := 25 * time.Millisecond
 		var lastRTT time.Duration
 		globalBeforeIn, globalBeforeOut := rate.GlobalTraffic()
@@ -274,9 +274,10 @@ func TestManagedClientLink(t *testing.T) {
 				}
 			}
 		}
-		// The two-second initial burst can fill opposite directions at
-		// different times. Require recurring service after it has cleared.
-		for i := 2; i < len(seen); i += 2 {
+		// The two-second initial burst can fill the two relay legs at
+		// different times. Allow both to drain before checking recurring
+		// service across the following eight seconds.
+		for i := 4; i < len(seen); i += 2 {
 			if seen[i]+seen[i+1] == 0 {
 				t.Errorf("sparse UDP made no progress at seconds %d–%d under load: %v", i, i+2, seen)
 			}
