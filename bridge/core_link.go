@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"net"
 	"net/netip"
@@ -249,6 +250,23 @@ func (l *pipeLimiter) Acquire(ctx context.Context, minBytes, maxBytes int64) (in
 func (l *pipeLimiter) TryAcquire(minBytes, maxBytes int64) (int64, error) {
 	n, err := l.limit.TryAcquire(minBytes, maxBytes)
 	l.count(n)
+	return n, err
+}
+
+// PipeWriter retains a byte-rate flow across writes so a PIPE competes as
+// a peer of ordinary TCP streams, including on a shared client budget.
+func (l *pipeLimiter) PipeWriter(dst io.Writer) io.WriteCloser {
+	return byterate.NewWriter(pipeCountWriter{dst, l}, byterate.WithLimiter(l.limit))
+}
+
+type pipeCountWriter struct {
+	io.Writer
+	limit *pipeLimiter
+}
+
+func (w pipeCountWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.limit.count(int64(n))
 	return n, err
 }
 

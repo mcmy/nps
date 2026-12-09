@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/djylb/netx"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/zmuxio/zmux-go"
@@ -644,6 +645,9 @@ func (s *serverSession) servePath(ctx context.Context, lc *linkConn, op wire.Op,
 				}
 			}
 			up, down := l.grant.Limiters()
+			if l.grant.Origin != nil && relayManagedPipe(pctx, lc, end, up, down, stopped) {
+				return
+			}
 			opts.AtoB, opts.BtoA = quotaWatch{up, stopped}, quotaWatch{down, stopped}
 		}
 		_, _ = zmux.Splice(pctx, lc.Stream, end.Stream, &opts)
@@ -651,6 +655,56 @@ func (s *serverSession) servePath(ctx context.Context, lc *linkConn, op wire.Op,
 	}
 	h.Coordinate(ctx, coreapi.PunchPair{Visitor: lc, Provider: end, VisitorID: l.visitor, ProviderID: l.grant.Provider,
 		Tunnel: l.grant.Tunnel, Background: o.Background, ServerAddr: o.ServerAddr})
+}
+
+type pipeWriter interface {
+	PipeWriter(io.Writer) io.WriteCloser
+}
+
+// Managed links carry sealed records over the byte stream in both
+// directions. Keep one rate writer per direction for its whole life.
+func relayManagedPipe(ctx context.Context, a, b *linkConn, up, down coreapi.Limiter, stopped func()) bool {
+	toB, ok := up.(pipeWriter)
+	toA, okA := down.(pipeWriter)
+	if !ok || !okA {
+		return false
+	}
+	left := &managedPipeEnd{source: a, writer: toA.PipeWriter(a), ctx: ctx, stopped: stopped}
+	right := &managedPipeEnd{source: b, writer: toB.PipeWriter(b), ctx: ctx, stopped: stopped}
+	_, _, _ = netx.Relay(ctx, left, right, netx.WithRelayHalfClose())
+	return true
+}
+
+type managedPipeEnd struct {
+	source  *linkConn
+	writer  io.WriteCloser
+	ctx     context.Context
+	stopped func()
+}
+
+func (c *managedPipeEnd) Read(p []byte) (int, error) { return c.source.Read(p) }
+func (c *managedPipeEnd) CloseWrite() error          { return c.source.CloseWrite() }
+
+func (c *managedPipeEnd) Write(p []byte) (int, error) {
+	n, err := c.writer.Write(p)
+	if err != nil && c.ctx.Err() == nil {
+		c.stopped()
+	}
+	return n, err
+}
+
+func (c *managedPipeEnd) Close() error {
+	_ = c.writer.Close()
+	return c.source.Close()
+}
+
+func (c *managedPipeEnd) Abort(err error) {
+	code := uint64(streamCancelled)
+	if se, ok := errors.AsType[*zmux.StreamError](err); ok {
+		code = uint64(se.ErrorCode)
+	}
+	c.source.abort(code)
+	_ = c.writer.Close()
 }
 
 // quotaWatch reports a limiter that ended its direction.

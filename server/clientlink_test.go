@@ -227,8 +227,10 @@ func TestManagedClientLink(t *testing.T) {
 		}
 		for _, task := range tasks {
 			endpoint := net.JoinHostPort("127.0.0.1", strconv.Itoa(task.Port))
-			c := managedRoundTrip(t, "tcp", endpoint)
-			busy = append(busy, c)
+			busy = append(busy, managedRoundTrip(t, "tcp", endpoint))
+		}
+		busy = append(busy, managedRoundTrip(t, "tcp", addr))
+		for _, c := range busy {
 			_ = c.SetDeadline(time.Time{})
 			forwarders.Go(func() { _, _ = io.Copy(io.Discard, c) })
 			forwarders.Go(func() {
@@ -241,7 +243,7 @@ func TestManagedClientLink(t *testing.T) {
 			})
 		}
 
-		var seen [6]int
+		var seen [8]int
 		probeEvery := 25 * time.Millisecond
 		var lastRTT time.Duration
 		globalBeforeIn, globalBeforeOut := rate.GlobalTraffic()
@@ -266,9 +268,9 @@ func TestManagedClientLink(t *testing.T) {
 				if err != nil {
 					t.Fatalf("invalid probe reply %q: %v", buf[:n], err)
 				}
-				if window := int(time.Since(start) / time.Second); window < len(seen) {
+				lastRTT = time.Since(time.Unix(0, stamp))
+				if window := int(time.Since(start) / time.Second); window < len(seen) && lastRTT < 2*time.Second {
 					seen[window]++
-					lastRTT = time.Since(time.Unix(0, stamp))
 				}
 			}
 		}
