@@ -20,6 +20,11 @@ func TestImportBoundary(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
+			// Local replacements are dependency modules, outside the
+			// application package boundary this test enforces.
+			if path == filepath.Join(root, "third_party") {
+				return filepath.SkipDir
+			}
 			if name := d.Name(); path != root && strings.HasPrefix(name, ".") || name == "testdata" {
 				return filepath.SkipDir
 			}

@@ -1,0 +1,165 @@
+package core
+
+import "github.com/zmuxio/zmux-go/internal/wire"
+
+// mpAckEntry processes one PIPE_ACK entry of a multipath session.
+func (s *Session) mpAckEntry(e wire.AckEntry, now Time, received *Pipe) *wire.Error {
+	m := s.mp
+	p := s.pipe(e.PipeID)
+	if p == nil {
+		if s.ownParity(e.PipeID) && e.PipeID >= m.nextID {
+			return wire.NewError(wire.ProtocolViolation, "PIPE_ACK for an untaken pipe ID", "pipe", e.PipeID)
+		}
+		if !s.ownParity(e.PipeID) && e.Position > 0 && !m.idRetired(e.PipeID) {
+			return s.ackBeyondSent(e)
+		}
+		return nil
+	}
+	a := p.mp
+	if a.retired || e.Position == 0 {
+		return nil
+	}
+	var ol *outLane
+	if p.out != nil {
+		ol = p.out.lane(e.Lane)
+	}
+	if ol == nil {
+		return s.ackBeyondSent(e)
+	}
+	if ol.refused {
+		return nil
+	}
+	if e.Position > ol.pos {
+		return s.ackBeyondSent(e)
+	}
+	if received == p {
+		d := &a.health.receive
+		if d.running && d.proof == HealthProofNone && d.probeEnd != 0 && e.Lane == d.probeLane && e.Position >= d.probeEnd {
+			s.healthProof(p, DirIn)
+		}
+	}
+	if e.Position <= ol.acked {
+		return nil
+	}
+	ol.acked = e.Position
+	s.sawPeer(p)
+	s.ackLog(ol, e.Position)
+	s.ack.advanced(p, ol, e, now)
+	return nil
+}
+
+// ackBeyondSent: the peer claims data never sent: a
+// protocol violation, reported as a failed resume when resume is in use.
+func (s *Session) ackBeyondSent(e wire.AckEntry) *wire.Error {
+	code := wire.ProtocolViolation
+	if s.feat.Resume {
+		code = wire.ResumeFailed
+	}
+	return wire.NewError(code, "PIPE_ACK position beyond the bytes sent", "pipe", e.PipeID, "pos", e.Position)
+}
+
+// mpAdvanced updates the pipe after its acknowledged position advanced.
+// mpAdvanced runs when the pipe's cumulative acknowledgement point moved.
+func (s *Session) mpAdvanced(p *Pipe, ol *outLane, ps *pipeSend, now Time, delivered bool) {
+	a := p.mp
+	a.lastAdvance = now
+	if len(ps.samples) == 0 {
+		a.unacked = false
+		s.setAhead(p, aheadSnap{})
+	} else {
+		a.unacked, a.oldestAt = true, ps.samples[0].sent
+		s.setAhead(p, ps.samples[0].ahead)
+	}
+	if delivered && a.health.send.running {
+		a.deliveryAt, a.deliveryGen, a.deliveryCost = now, a.health.send.generation, s.stallCost(a)
+	}
+	switch a.out {
+	case OutSuspect:
+		if _, st := s.writeStall(p); !st {
+			a.out = OutActive
+			s.startProbation(p)
+			s.emitPipeState(p)
+			s.checkTakeover()
+			s.checkResumed()
+		}
+	case OutNone, OutJoining, OutActive, OutDraining, OutFailed, OutClosed, OutRetired:
+		// An acknowledgement changes no other state: joinConfirmed, not an
+		// acknowledgement, makes a joining direction active.
+	}
+	s.revalAcked(p)
+	s.pingsAcked(p)
+	s.penaltyAcked(p)
+	s.armPathDeadline(p, pathStall)
+	s.armPathDeadline(p, pathDrain)
+	s.armPathDeadline(p, pathProbe)
+	s.mpLaneAdvanced(p, ol)
+}
+
+// mpLaneAdvanced runs after any lane of the pipe was acknowledged further.
+func (s *Session) mpLaneAdvanced(p *Pipe, _ *outLane) {
+	s.wakePrefix()
+	if p.mp.out == OutDraining {
+		s.checkDrain(p)
+	}
+	s.checkKeepaliveSettled(p)
+	s.wakeAllWriters()
+}
+
+// joinConfirmed runs when a local join becomes ACTIVE.
+func (s *Session) joinConfirmed(p *Pipe) {
+	a := p.mp
+	a.liveAt = s.now
+	s.drawProbe(a, p, false)
+	s.mp.backoffExp = 0
+	s.startProbation(p)
+	if len(a.statusQ) > 1 {
+		// Only the latest request made while JOINING is sent.
+		a.statusQ = append(a.statusQ[:0], a.statusQ[len(a.statusQ)-1])
+	}
+	s.checkTakeover()
+	s.emitPipeState(p)
+	s.checkResumed()
+	s.keepaliveJoined(p)
+}
+
+// onPipeFrame processes PIPE_PING, PIPE_ABANDON and PIPE_STATUS.
+func (s *Session) onPipeFrame(p *Pipe, f *wire.Frame) *wire.Error {
+	m := s.mp
+	switch f.Kind {
+	case wire.KindPipePing:
+		s.charge() // every PIPE_PING
+		s.ack.immediate = true
+		if p.mp != nil && s.answersOnPair(p) {
+			m.pairAcks.add(p)
+		} else {
+			s.ack.pairless = true
+		}
+		s.wakeAllWriters()
+	case wire.KindPipeAbandon:
+		q := s.pipe(f.PipeID)
+		if q == nil {
+			if s.ownParity(f.PipeID) {
+				if f.PipeID >= m.nextID {
+					return wire.NewError(wire.ProtocolViolation, "PIPE_ABANDON for an untaken pipe ID", "pipe", f.PipeID)
+				}
+				return nil
+			}
+			if m.inWindow(f.PipeID) && !m.idRetired(f.PipeID) {
+				s.prepareAdditional().bits[f.PipeID] = true
+				m.pendAbandon[f.PipeID] = pendingAbandon{code: wire.PipeFailed}
+				s.wakeAllWriters()
+			}
+			return nil
+		}
+		s.peerAbandon(q, f.Code)
+	case wire.KindPipeStatus:
+		return s.onPipeStatus(f)
+	case wire.KindPadding, wire.KindStream, wire.KindResetStream, wire.KindResetStreamAt,
+		wire.KindStopSending, wire.KindMaxData, wire.KindMaxStreamData, wire.KindMaxStreams,
+		wire.KindDataBlocked, wire.KindStreamDataBlocked, wire.KindStreamsBlocked, wire.KindClose,
+		wire.KindDatagram, wire.KindDatagramAck, wire.KindTransportParams, wire.KindPing, wire.KindGoAway,
+		wire.KindPriorityUpdate, wire.KindPipeAck, wire.KindPipeLane, wire.KindSessionEpoch, wire.KindPipeQuality:
+		// Not a pipe frame; dispatch routes only the three above here.
+	}
+	return nil
+}

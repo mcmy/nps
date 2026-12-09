@@ -15,6 +15,7 @@ import (
 	"github.com/djylb/netx/deadline"
 	"github.com/djylb/netx/socks5"
 	"github.com/djylb/nps/internal/coreproto/wire"
+	"github.com/djylb/nps/lib/rate"
 	"github.com/zmuxio/zmux-go"
 )
 
@@ -45,23 +46,26 @@ const udpSocksHeadMax = 3 + 1 + 1 + 255 + 2
 // datagrams having a goroutine of their own, zmux offering no wait for both
 // at once.
 type udpConn struct {
-	rdl    deadline.Deadline
-	ctx    context.Context
-	err    error         // why the stream ended; under errMu
-	notify func()        // sends to wake, for NotifyReadable
-	wake   chan struct{} // the stream became readable: the token of the fired call
-	lc     *linkConn
-	zc     *zmux.Conn
-	cancel context.CancelFunc
-	dgrams chan []byte // datagram bodies; nil without datagrams
-	rbuf   []byte      // the rest of the frame being read (in fbuf); under rmu
-	spool  []byte      // under wmu
-	wbuf   []byte      // under wmu
-	sbuf   []byte      // stream bytes read: sbuf[soff:] is not parsed yet; under rmu
-	fbuf   []byte      // a frame shown in pieces; under rmu
-	wg     sync.WaitGroup
-	soff   int // under rmu
-	once   sync.Once
+	rdl             deadline.Deadline
+	ctx             context.Context
+	err             error         // why the stream ended; under errMu
+	notify          func()        // sends to wake, for NotifyReadable
+	wake            chan struct{} // the stream became readable: the token of the fired call
+	lc              *linkConn
+	producer        *rate.PacketAdmission
+	backlog         *relayBacklog
+	releaseProducer func()
+	zc              *zmux.Conn
+	cancel          context.CancelFunc
+	dgrams          chan []byte // datagram bodies; nil without datagrams
+	rbuf            []byte      // the rest of the frame being read (in fbuf); under rmu
+	spool           []byte      // under wmu
+	wbuf            []byte      // under wmu
+	sbuf            []byte      // stream bytes read: sbuf[soff:] is not parsed yet; under rmu
+	fbuf            []byte      // a frame shown in pieces; under rmu
+	wg              sync.WaitGroup
+	soff            int // under rmu
+	once            sync.Once
 
 	rmu   sync.Mutex // Read, and what follows under it: rbuf, fbuf, sbuf, soff, ended, noted, turn, rdl
 	errMu sync.Mutex // err
@@ -376,6 +380,9 @@ func (c *udpConn) Write(p []byte) (int, error) {
 // sendFrame sends the payload of one frame, the caller holding wmu. A body
 // built here starts udpHeadroom into spool, for the Len of a stream packet.
 func (c *udpConn) sendFrame(frame []byte) error {
+	if c.producer != nil && !c.producer.Allow(len(frame)) {
+		return nil
+	}
 	if cap(c.spool) < udpHeadroom {
 		c.spool = make([]byte, udpHeadroom, udpHeadroom+udpStreamBuf)
 	}
@@ -400,8 +407,16 @@ func (c *udpConn) sendFrame(frame []byte) error {
 		body = b[udpHeadroom:]
 	}
 	if c.datagrams && len(body) <= c.lc.MaxDatagramPayload(0) {
-		if err := c.lc.SendDatagram(0, body); err == nil {
+		err := c.lc.SendDatagram(0, body)
+		if err == nil {
 			return nil
+		}
+		if c.backlog != nil && c.backlog.limited.Load() {
+			// Preserve the nested datagram queue's overload decision rather
+			// than enqueueing the same rejected packet as reliable bytes.
+			if _, dropped := errors.AsType[zmux.DatagramDroppedError](err); dropped {
+				return nil
+			}
 		}
 	}
 	if !c.addressed {
@@ -420,6 +435,9 @@ func (c *udpConn) Close() error {
 	c.once.Do(func() {
 		_ = c.lc.Close()
 		c.cancel()
+		if c.releaseProducer != nil {
+			c.releaseProducer()
+		}
 	})
 	c.wg.Wait()
 	return nil

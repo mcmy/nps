@@ -24,7 +24,7 @@ func (s *serverSession) ManagedNetwork() (string, bool) {
 }
 
 func managedEncrypted(zc *zmux.Conn) bool {
-	switch zc.ConnectionState().WeakestRecordMode {
+	switch zc.WeakestRecordMode() {
 	case zmux.RecordSealed, zmux.RecordBound:
 		return true
 	default:

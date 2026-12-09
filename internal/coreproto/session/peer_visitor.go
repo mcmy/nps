@@ -288,9 +288,19 @@ func (v *Visitor) OpenLink(ctx context.Context, r coreapi.LinkRequest) (net.Conn
 	}
 	if l.exit != nil {
 		r.LinkID = l.id
-		return openLink(ctx, l.exitSession.zc, r, nil, l.exitSession.d.limits)
+		c, err := openLink(ctx, l.exitSession.zc, r, nil, l.exitSession.d.limits, nil)
+		if err != nil || l.ingressScope == 0 {
+			return c, err
+		}
+		budgets, release := l.exitSession.producer(ctx, l.ingressScope, l.ingressClient, true)
+		if udp, ok := c.(*udpConn); ok {
+			relayProducer(budgets).packets(udp)
+			udp.releaseProducer = release
+			return udp, nil
+		}
+		return &producerConn{Conn: relayProducer(budgets).stream(c, true), release: sync.OnceFunc(release)}, nil
 	}
-	return openLink(ctx, l.zc, r, l.peerAlgs, v.cfg.Outer.d.limits)
+	return openLink(ctx, l.zc, r, l.peerAlgs, v.cfg.Outer.d.limits, l.backlog)
 }
 
 // peerCompressAlgs reads compress_alg of the provider's Hello (§9.3).
@@ -309,21 +319,23 @@ func peerCompressAlgs(q zmux.PipeIO) []uint64 {
 
 // visitorLink is a live link: the nested session and its paths.
 type visitorLink struct {
-	v    *Visitor
-	id   uint64
-	mode uint64
-	key  []byte
+	v                           *Visitor
+	id                          uint64
+	mode                        uint64
+	key                         []byte
+	ingressScope, ingressClient uint64
 
 	// server_exit only: the LINK stream that keeps the link and its session.
 	exit        *linkConn
 	exitSession *clientSession
 	exitDone    chan struct{} // closed when the LINK stream ended
 
-	zc     *zmux.Conn
-	shape  *nestedShaping
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	zc      *zmux.Conn
+	shape   *nestedShaping
+	backlog *relayBacklog
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 
 	peerAlgs []uint64 // what the provider decompresses (§7.2), set once
 
@@ -419,6 +431,7 @@ func (v *Visitor) makeLink(ctx context.Context) (_ *visitorLink, err error) {
 	}
 	_ = lc.SetReadDeadline(time.Time{})
 	l := &visitorLink{v: v, id: r.LinkID, mode: r.ConnMode, key: r.LinkKey,
+		ingressScope: r.IngressScope, ingressClient: r.IngressClient,
 		backoff: backoff.New(backoff.Config{Initial: 2 * time.Second, Max: punchMaxBackoff}, nil)}
 	if r.ServerExit {
 		l.exit, l.exitSession = lc, s
@@ -439,6 +452,9 @@ func (v *Visitor) makeLink(ctx context.Context) (_ *visitorLink, err error) {
 	if r.NoRelay {
 		v.noteNoRelay()
 		l.relayOff.Store(true)
+	}
+	if l.mode != wire.ConnDirect && l.ingressScope != 0 {
+		l.backlog = new(relayBacklog)
 	}
 	if err := l.start(ctx); err != nil {
 		_ = lc.Close()
@@ -526,6 +542,9 @@ func (l *visitorLink) start(ctx context.Context) error {
 		log.Debug("nested streams not refused", "link", l.id, "err", err)
 	}
 	l.wg.Go(l.run)
+	if l.backlog != nil {
+		l.wg.Go(func() { l.backlog.run(l.ctx, zc) })
+	}
 	path := "relay"
 	if mode == zmux.RecordBound {
 		path = "direct"
@@ -543,12 +562,49 @@ func (l *visitorLink) openRelay(ctx context.Context) (zmux.PipeIO, error) {
 	if err != nil {
 		return zmux.PipeIO{}, err
 	}
-	p, err := s.zc.OpenPipeStream(ctx, &zmux.PipeStreamOptions{Info: info})
+	var p zmux.PipeIO
+	var st *zmux.Stream
+	if l.backlog == nil {
+		p, err = s.zc.OpenPipeStream(ctx, &zmux.PipeStreamOptions{Info: info})
+	} else {
+		st, err = openRelayStream(ctx, s.zc, info)
+		if err == nil {
+			p = zmux.StreamPipe(st)
+		}
+	}
 	if err != nil {
 		return zmux.PipeIO{}, err
 	}
 	p.R = &refusalReader{ReadCloser: p.R, refused: &l.refused}
-	return relayPipe(p), nil
+	budgets, release := s.producer(ctx, l.ingressScope, l.ingressClient, true)
+	if st != nil {
+		release = l.backlog.attach(s.zc, st, budgets, release)
+	}
+	return producerPipe(p, budgets, release), nil
+}
+
+// The relay keeps the outer stream handle to bound writes to the PIPE along
+// with writes to the nested streams that produce its encrypted records.
+func openRelayStream(ctx context.Context, zc *zmux.Conn, info []byte) (*zmux.Stream, error) {
+	st, err := zc.OpenStreamSync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if zc.ConnectionState().PeerIsZmux {
+		err = st.SetPipeCarrier()
+		if errors.Is(err, zmux.ErrNotNegotiated) {
+			err = nil
+		}
+	}
+	if err == nil {
+		err = st.SetPreamble(info)
+	}
+	if err != nil {
+		st.CancelRead(0)
+		st.CancelWrite(0)
+		return nil, err
+	}
+	return st, nil
 }
 
 // refusalReader notes a pipe the server refused or ended because the link
@@ -560,9 +616,10 @@ type refusalReader struct {
 
 func (r *refusalReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
-	var se *zmux.StreamError
-	if errors.As(err, &se) && uint64(se.ErrorCode) == wire.CodeNotAllowed {
-		r.refused.Store(true)
+	if err != nil {
+		if se, ok := errors.AsType[*zmux.StreamError](err); ok && uint64(se.ErrorCode) == wire.CodeNotAllowed {
+			r.refused.Store(true)
+		}
 	}
 	return n, err
 }

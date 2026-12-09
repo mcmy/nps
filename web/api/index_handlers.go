@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"strings"
 	"time"
 
 	"github.com/djylb/nps/lib/file"
@@ -200,7 +201,16 @@ func (a *App) StartTunnel(c Context) {
 }
 
 func (a *App) ClearTunnel(c Context) {
-	if err := a.Services.Index.ClearTunnel(requestIntValue(c, "id"), requestEscapedString(c, "mode")); err != nil {
+	id := requestIntValue(c, "id")
+	mode := strings.TrimSpace(requestEscapedString(c, "mode"))
+	if (mode == "upload_limit" || mode == "download_limit") && !a.currentConfig().Feature.AllowRateLimit {
+		tunnel, err := a.Services.Index.GetTunnel(id)
+		if err != nil || tunnel.View().Mode == model.ModeClientLink {
+			ajax(c, "modified fail", 0)
+			return
+		}
+	}
+	if err := a.Services.Index.ClearTunnel(id, mode); err != nil {
 		ajax(c, "modified fail", 0)
 		return
 	}
@@ -331,6 +341,7 @@ func (a *App) EditHost(c Context) {
 
 func tunnelInput(c Context, cfg *servercfg.Snapshot) webservice.TunnelInput {
 	isAdmin := sessionBool(c, "isAdmin")
+	allowRateLimit := cfg != nil && cfg.Feature.AllowRateLimit
 	tunnel := new(model.Tunnel)
 	requestSettings(c, model.TunnelSettings, tunnel)
 	if ip := requestString(c, "link_listen_ip"); ip != "" {
@@ -339,13 +350,17 @@ func tunnelInput(c Context, cfg *servercfg.Snapshot) webservice.TunnelInput {
 		}
 	}
 	return webservice.TunnelInput{
-		ID:             requestIntValue(c, "id"),
-		ClientID:       requestIntValue(c, "client_id"),
-		IsAdmin:        isAdmin,
-		AllowUserLocal: indexAllowLocal(cfg, isAdmin),
-		ResetFlow:      requestBoolValue(c, "flow_reset"),
-		Access:         requestAccessLists(c, ""),
-		Tunnel:         tunnel,
+		ID:               requestIntValue(c, "id"),
+		ClientID:         requestIntValue(c, "client_id"),
+		IsAdmin:          isAdmin,
+		AllowUserLocal:   indexAllowLocal(cfg, isAdmin),
+		KeepCombinedRate: strings.TrimSpace(requestString(c, "combined_rate_limit")) == "",
+		KeepLinkRate:     !allowRateLimit || strings.TrimSpace(requestString(c, "link_rate_limit")) == "",
+		KeepLinkUpload:   !allowRateLimit || strings.TrimSpace(requestString(c, "upload_limit")) == "",
+		KeepLinkDownload: !allowRateLimit || strings.TrimSpace(requestString(c, "download_limit")) == "",
+		ResetFlow:        requestBoolValue(c, "flow_reset"),
+		Access:           requestAccessLists(c, ""),
+		Tunnel:           tunnel,
 	}
 }
 
@@ -354,13 +369,14 @@ func hostInput(c Context, cfg *servercfg.Snapshot) webservice.HostInput {
 	host := new(model.Host)
 	requestSettings(c, model.HostSettings, host)
 	return webservice.HostInput{
-		ID:             requestIntValue(c, "id"),
-		ClientID:       requestIntValue(c, "client_id"),
-		IsAdmin:        isAdmin,
-		AllowUserLocal: indexAllowLocal(cfg, isAdmin),
-		ResetFlow:      requestBoolValue(c, "flow_reset"),
-		Access:         requestAccessLists(c, ""),
-		Host:           host,
+		ID:               requestIntValue(c, "id"),
+		ClientID:         requestIntValue(c, "client_id"),
+		IsAdmin:          isAdmin,
+		AllowUserLocal:   indexAllowLocal(cfg, isAdmin),
+		KeepCombinedRate: strings.TrimSpace(requestString(c, "combined_rate_limit")) == "",
+		ResetFlow:        requestBoolValue(c, "flow_reset"),
+		Access:           requestAccessLists(c, ""),
+		Host:             host,
 	}
 }
 

@@ -85,6 +85,11 @@ type TunnelInput struct {
 	AllowUserLocal bool
 	ResetFlow      bool
 	Access         AccessListInput
+	// KeepCombinedRate preserves a limit omitted by an existing edit form.
+	KeepCombinedRate bool
+	// A client link keeps each omitted rate on edit, including when rate inputs
+	// are disabled. A new client link starts with no limits for those fields.
+	KeepLinkRate, KeepLinkUpload, KeepLinkDownload bool
 	// PortSpec is the port field as submitted when adding; a range such as
 	// 8000-8100,9000 opens one tunnel per port (AddTunnels). Empty or a
 	// plain value is the single port Tunnel.Port holds.
@@ -103,6 +108,8 @@ type HostInput struct {
 	AllowUserLocal bool
 	ResetFlow      bool
 	Access         AccessListInput
+	// KeepCombinedRate preserves a limit omitted by an existing edit form.
+	KeepCombinedRate bool
 	// Host holds the values of model.HostSettings as submitted.
 	Host *model.Host
 }
@@ -330,19 +337,34 @@ func applyTunnelForm(tunnel, form *model.Tunnel, input TunnelInput, clientID int
 	tunnel.DestAclRules = destRules
 	tunnel.SetHealthCheck(formHealthCheck(form.HealthConfig))
 	tunnel.SetMaxConn(form.MaxConn)
+	upload, download, combined := form.UploadLimit, form.DownloadLimit, form.CombinedRateLimit
 	if tunnel.Mode == model.ModeClientLink {
-		tunnel.SetRateLimits(0, 0)
+		combined = 0
+		if input.KeepLinkUpload {
+			upload = tunnel.UploadLimit
+		}
+		if input.KeepLinkDownload {
+			download = tunnel.DownloadLimit
+		}
+	} else if input.KeepCombinedRate {
+		combined = tunnel.CombinedRateLimit
+	}
+	tunnel.SetCombinedRateLimits(upload, download, combined)
+	if tunnel.Mode == model.ModeClientLink {
 		tunnel.Target = &model.Target{TargetStr: "127.0.0.1:" + strconv.Itoa(tunnel.LinkTargetPort)}
 		tunnel.Password = ""
+		if !input.KeepLinkRate {
+			tunnel.SetClientLinkRate(form.LinkRateLimit)
+		}
 	} else {
-		tunnel.SetRateLimits(form.UploadLimit, form.DownloadLimit)
 		tunnel.LinkClientID, tunnel.LinkTargetPort, tunnel.LinkProtocol, tunnel.LinkMode = 0, 0, "", ""
+		tunnel.SetClientLinkRate(0)
 	}
 }
 
 // applyHostForm sets on host the settings of the submitted form other than
 // its target and flow limits, which adding and editing set differently.
-func applyHostForm(host, form *model.Host) {
+func applyHostForm(host, form *model.Host, keepCombinedRate bool) {
 	host.Modify(func(h *model.Host) {
 		model.CopyFormSettings(model.HostSettings, h, form)
 		h.Compress = model.NormalizeCompress(form.Compress)
@@ -351,7 +373,11 @@ func applyHostForm(host, form *model.Host) {
 	})
 	host.SetHealthCheck(formHealthCheck(form.HealthConfig))
 	host.SetMaxConn(form.MaxConn)
-	host.SetRateLimits(form.UploadLimit, form.DownloadLimit)
+	combined := form.CombinedRateLimit
+	if keepCombinedRate {
+		combined = host.CombinedRate()
+	}
+	host.SetCombinedRateLimits(form.UploadLimit, form.DownloadLimit, combined)
 }
 
 // formTarget is the target of a submitted entry of the client clientID.
@@ -575,7 +601,7 @@ func (s DefaultIndexService) AddHost(input HostInput) (HostMutation, error) {
 		Target: formTarget(form.Target, input.IsAdmin, input.AllowUserLocal, input.ClientID, ""),
 		Flow:   &model.Flow{FlowLimit: flowLimit, TimeLimit: timeLimit},
 	}
-	applyHostForm(host, form)
+	applyHostForm(host, form, input.KeepCombinedRate)
 	lists.applyTo(&host.SourceLists, "host "+strconv.Itoa(id)+" ("+host.Host+")")
 
 	client, err := s.Backend.Repository.GetClient(input.ClientID)
@@ -636,7 +662,7 @@ func (s DefaultIndexService) EditHost(input HostInput) (HostMutation, error) {
 	host.Lock()
 	host.Client, host.Target = client, target
 	host.Unlock()
-	applyHostForm(host, form)
+	applyHostForm(host, form, input.KeepCombinedRate)
 	host.Flow.SetLimits(formFlowLimits(form.Flow))
 	if input.ResetFlow {
 		host.Flow.ResetTraffic()

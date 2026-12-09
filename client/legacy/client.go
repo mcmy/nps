@@ -102,7 +102,7 @@ func (s *Client) handle(src net.Conn) {
 		_ = src.Close()
 		return
 	}
-	conn.CopyWaitGroup(src, target, lk.Crypt, lk.Compress, nil, nil, nil, 0, nil, nil, false, lk.ConnType == conn.LinkUDP && clientCaps().FramedUDP)
+	conn.CopyUnmetered(src, target, lk.Crypt, lk.Compress, nil, nil, 0, nil, nil, false, lk.ConnType == conn.LinkUDP && clientCaps().FramedUDP)
 }
 
 // Close ends the client.

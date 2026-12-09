@@ -263,6 +263,7 @@ func configPortTask(t *model.Tunnel, client *model.Client, id int, ports, target
 	tl.RunStatus, tl.NowConn, tl.IsHttp, tl.Routes, tl.Generated = false, 0, false, nil, false
 	tl.ServiceKind, tl.ServiceName = "", ""
 	tl.LinkClientID, tl.LinkTargetPort, tl.LinkProtocol, tl.LinkMode = 0, 0, "", ""
+	tl.SetClientLinkRate(0)
 	tl.Ports, tl.TargetAddr = "", "" // what the ports and targets of the entry were made of
 	tl.CopySourceLists(new(model.SourceLists))
 	tl.UserAuth, tl.HealthConfig = nil, nil

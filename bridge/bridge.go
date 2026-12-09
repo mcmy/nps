@@ -156,7 +156,12 @@ func NewTunnel(store Store, runList *sync.Map, opts Options) *Bridge {
 // EntriesChanged has every node compare its health groups with the stored
 // entries; the owner of the store calls it after tunnels or hosts changed.
 // It returns promptly.
-func (s *Bridge) EntriesChanged() { s.kickHealth() }
+func (s *Bridge) EntriesChanged() {
+	s.kickHealth()
+	if c, ok := s.core.(interface{ RefreshIngress() }); ok {
+		c.RefreshIngress()
+	}
+}
 
 // GlobalSource returns the global source access lists, nil if there are
 // none.

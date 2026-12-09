@@ -43,7 +43,7 @@ const settings = (mode, password = 'console-fixture') => [
   'web_username=admin', 'web_password=' + password,
   'allow_user_login=true', 'allow_user_register=true', 'allow_user_vkey_login=true',
   'allow_local_proxy=true', 'allow_multi_ip=true', 'public_vkey=console-fixture-public', 'visitor_vkey=console-fixture-visitor',
-  'open_captcha=false', 'force_pow=true', 'pow_bits=4', 'bridge_ip=127.0.0.1', 'bridge_port=' + bridgePort,
+  'open_captcha=false', 'allow_rate_limit=true', 'force_pow=true', 'pow_bits=4', 'bridge_ip=127.0.0.1', 'bridge_port=' + bridgePort,
   'http_proxy_port=0', 'https_proxy_port=0', 'http_proxy_access_port=18080', 'login_ban_time=0', 'allow_time_limit=true',
   'ip_register_ip=127.0.0.1', 'ip_register_port=' + registrationPort,
   'web_ui=' + mode, '',

@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/json"
+	"net"
 	"strconv"
 
 	"github.com/djylb/nps/lib/netaddr"
@@ -56,4 +58,67 @@ func ConvertFileTunnel(t *Tunnel) ([]*Tunnel, bool) {
 	t.Target = &Target{TargetStr: target}
 	t.TargetType = TargetTCP // a file service is tcp
 	return companions, true
+}
+
+// legacyEntryRates accepts a stored symmetric limit on a tunnel or host.
+// Directional fields take precedence even when explicitly set to zero.
+type legacyEntryRates struct {
+	RateLimit     *int
+	UploadLimit   *int
+	DownloadLimit *int
+}
+
+func (r legacyEntryRates) apply(to *RateLimits) {
+	up, down := to.UploadLimit, to.DownloadLimit
+	if r.RateLimit != nil {
+		up, down = *r.RateLimit, *r.RateLimit
+	}
+	if r.UploadLimit != nil {
+		up = *r.UploadLimit
+	}
+	if r.DownloadLimit != nil {
+		down = *r.DownloadLimit
+	}
+	to.SetRateLimits(up, down)
+}
+
+func (t *Tunnel) UnmarshalJSON(data []byte) error {
+	type tunnel Tunnel
+	v := struct {
+		*tunnel
+		legacyEntryRates
+		TargetClientID int `json:"TargetClientId"`
+		TargetPort     int
+	}{tunnel: (*tunnel)(t)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	v.legacyEntryRates.apply(&t.RateLimits)
+	// Older client links carried only relay traffic and defaulted the
+	// destination to the listener port when TargetPort was omitted.
+	if t.Mode == ModeClientLink && t.LinkClientID == 0 && v.TargetClientID > 0 {
+		t.LinkClientID = v.TargetClientID
+		t.LinkTargetPort = v.TargetPort
+		if t.LinkTargetPort == 0 {
+			t.LinkTargetPort = t.Port
+		}
+		if t.LinkMode == "" {
+			t.LinkMode = "relay"
+		}
+		t.Target = &Target{TargetStr: net.JoinHostPort("127.0.0.1", strconv.Itoa(t.LinkTargetPort))}
+	}
+	return nil
+}
+
+func (h *Host) UnmarshalJSON(data []byte) error {
+	type host Host
+	v := struct {
+		*host
+		legacyEntryRates
+	}{host: (*host)(h)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	v.legacyEntryRates.apply(&h.RateLimits)
+	return nil
 }

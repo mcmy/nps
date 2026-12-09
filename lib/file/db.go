@@ -247,7 +247,14 @@ func (s *DbUtils) UpdateTaskWithTrafficReset(t *model.Tunnel, reset bool) error 
 	}
 	if old, ok := s.JsonDb.Tasks.Load(t.Id); ok {
 		if previous, ok := old.(*model.Tunnel); ok && previous != nil && previous != t {
-			t.AdoptRuntime(previous)
+			if previous.IsRateOnlyEdit(t) {
+				// The bound service and its observation still own this task.
+				previous.SetCombinedRateLimits(t.UploadLimit, t.DownloadLimit, t.CombinedRateLimit)
+				t.AdoptRuntime(previous)
+				t = previous
+			} else {
+				t.AdoptRuntime(previous)
+			}
 		}
 	}
 	normalizeTask(t)
@@ -286,7 +293,13 @@ func (s *DbUtils) replaceClientLink(old, proposed *model.Tunnel, reset bool) err
 		store.taskLock.Unlock()
 		return err
 	}
-	proposed.AdoptRuntime(old)
+	if old.IsRateOnlyEdit(proposed) {
+		old.SetCombinedRateLimits(proposed.UploadLimit, proposed.DownloadLimit, proposed.CombinedRateLimit)
+		old.SetClientLinkRate(proposed.LinkRateLimit)
+		proposed = old
+	} else {
+		proposed.AdoptRuntime(old)
+	}
 	if reset {
 		proposed.Flow.ResetTraffic()
 	}
@@ -431,6 +444,7 @@ func (s *DbUtils) SaveGlobal(t *model.Glob) error {
 	t.ApplyLimits()
 	s.JsonDb.Global = t
 	logStoreError(s.JsonDb.StoreGlobalToJsonFile())
+	s.JsonDb.notifyEntriesChanged()
 	return nil
 }
 

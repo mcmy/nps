@@ -30,6 +30,11 @@ func bothSessions(t *testing.T, f func(*testing.T, bool)) {
 // zmuxPair is a client and server session over a loopback TCP connection.
 func zmuxPair(tb testing.TB, datagrams bool) (cli, srv *zmux.Conn) {
 	tb.Helper()
+	return zmuxPairWithCarrier(tb, datagrams, nil)
+}
+
+func zmuxPairWithCarrier(tb testing.TB, datagrams bool, wrap func(net.Conn) net.Conn) (cli, srv *zmux.Conn) {
+	tb.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		tb.Fatal(err)
@@ -46,6 +51,9 @@ func zmuxPair(tb testing.TB, datagrams bool) (cli, srv *zmux.Conn) {
 		if err != nil {
 			ch <- res{err: err}
 			return
+		}
+		if wrap != nil {
+			nc = wrap(nc)
 		}
 		c, err := zmux.Server(context.Background(), nc, cfg())
 		ch <- res{c, err}

@@ -14,6 +14,7 @@ import (
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/djylb/nps/lib/acl"
+	"github.com/djylb/nps/lib/rate"
 	"github.com/zmuxio/zmux-go"
 	zcarrier "github.com/zmuxio/zmux-go/carrier"
 	"github.com/zmuxio/zmux-go/seal"
@@ -69,6 +70,36 @@ func relayPipe(p zmux.PipeIO) zmux.PipeIO {
 	return p
 }
 
+func producerPipe(p zmux.PipeIO, b relayProducer, release func()) zmux.PipeIO {
+	p = relayPipe(p)
+	if b[0] == nil {
+		release()
+		return p
+	}
+	w := p.W.(*relayWriter)
+	p.W = &relayProducerWriter{relayWriter: w, paced: rate.ProducerWriter(w, b[:]...), release: sync.OnceFunc(release)}
+	return p
+}
+
+type relayProducerWriter struct {
+	*relayWriter
+	paced   io.WriteCloser
+	release func()
+}
+
+func (w *relayProducerWriter) Write(b []byte) (int, error) { return w.paced.Write(b) }
+func (w *relayProducerWriter) WriteBuffers(b [][]byte) (int, error) {
+	return zcarrier.WriteFlat(w.paced, b)
+}
+func (w *relayProducerWriter) Close() error {
+	defer w.release()
+	return w.paced.Close()
+}
+func (w *relayProducerWriter) Abort(err error) {
+	w.relayWriter.Abort(err)
+	_ = w.Close()
+}
+
 type relayWriter struct{ w io.WriteCloser }
 
 func (r *relayWriter) Write(b []byte) (int, error)          { return r.w.Write(b) }
@@ -102,11 +133,12 @@ func (g *linkGate) Commit(context.Context, seal.CommitRequest) (any, error) { re
 
 // providerLink is a provider's end of one link.
 type providerLink struct {
-	s     *clientSession
-	id    uint64
-	zl    *zmux.Listener
-	exit  coreapi.Exit
-	shape *nestedShaping
+	s       *clientSession
+	id      uint64
+	zl      *zmux.Listener
+	exit    coreapi.Exit
+	shape   *nestedShaping
+	backlog *relayBacklog
 	// meter counts the bytes of the link's direct pipes (§9.6); reported is
 	// what the server was last told, under usageMu.
 	meter    directMeter
@@ -224,7 +256,11 @@ func (s *clientSession) newProviderLink(ctx context.Context, id uint64, b *wire.
 	}
 	lctx, cancel := context.WithCancel(ctx)
 	pctx, pcancel := context.WithCancel(context.WithoutCancel(ctx))
-	return &providerLink{s: s, id: id, zl: zl, exit: exit, shape: shape, ctx: lctx, cancel: cancel, pctx: pctx, pcancel: pcancel}, nil
+	p := &providerLink{s: s, id: id, zl: zl, exit: exit, shape: shape, ctx: lctx, cancel: cancel, pctx: pctx, pcancel: pcancel}
+	if b.ConnMode != wire.ConnDirect {
+		p.backlog = new(relayBacklog)
+	}
+	return p, nil
 }
 
 // nestedProviderHello is msg2 of a nested handshake: what the provider can
@@ -264,6 +300,9 @@ func (p *providerLink) run(lc *linkConn) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { p.runUsage(zc) })
+	if p.backlog != nil {
+		wg.Go(func() { p.backlog.run(p.ctx, zc) })
+	}
 	// The streams are tasks of sc, which ends before the final report and
 	// the nested session's close: zmux's Wait waits for none of them.
 	sc := newSessionScope()
@@ -297,7 +336,10 @@ func (p *providerLink) serveNested(st *zmux.Stream, zc *zmux.Conn) {
 		failLink(lc, o.WantReply, wire.CodeUnsupported)
 		return
 	}
-	serveExitLink(p.ctx, p.exit, zc, p.s.d.limits, lc, &o)
+	if p.backlog != nil && op == wire.OpTCP {
+		defer p.backlog.track(st)()
+	}
+	serveExitLink(p.ctx, p.exit, zc, p.s.d.limits, lc, &o, relayProducer{}, p.backlog)
 }
 
 // servePipe takes a relay PIPE of the link.
@@ -313,7 +355,11 @@ func (s *clientSession) servePipe(st *zmux.Stream, lc *linkConn, fields []byte) 
 		return
 	}
 	pipe := zmux.StreamPipe(st)
-	_ = p.zl.HandlePipe(p.pctx, relayPipe(pipe), zmux.PipeHint{})
+	budgets, release := s.producer(p.pctx, o.IngressScope, 1, false)
+	if p.backlog != nil {
+		release = p.backlog.attach(s.zc, st, budgets, release)
+	}
+	_ = p.zl.HandlePipe(p.pctx, producerPipe(pipe, budgets, release), zmux.PipeHint{})
 }
 
 // servePunch runs a PUNCH of the link and takes the direct path it makes.

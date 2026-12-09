@@ -247,6 +247,7 @@ func (s *BaseServer) openLink(c *conn.Conn, client *model.Client, addr, tp strin
 	override := model.CompressDefault
 	if task != nil {
 		taskID, override = task.Id, task.Compress
+		link.Option.IngressScope = task.IngressScope()
 	}
 	link.Option.Compress = model.ResolveCompress(client, override)
 	target, err := s.Bridge.Session(client.Id).OpenLink(link, taskID)
@@ -259,8 +260,8 @@ func (s *BaseServer) openLink(c *conn.Conn, client *model.Client, addr, tp strin
 
 func (s *BaseServer) pipeClientConn(target net.Conn, c *conn.Conn, link *conn.Link, client *model.Client, flows []conn.Flow, proxyProtocol int, rb []byte, task *model.Tunnel, isLocal bool, tp string) {
 	if task != nil && task.View().Mode == model.ModeClientLink {
-		// The outer NPC listener runs for either path. The server-side PIPE
-		// accounts for relayed traffic and enforces the traffic quota.
+		// The outer NPC listener runs for either path. Only the server-side
+		// PIPE may apply the rule's shared traffic and speed limits.
 		start := time.Now()
 		out, in := conn.Join(c.Conn, target, nil, nil, "")
 		connClosed(task, c.RemoteAddr(), link.Host, in, out, start)
@@ -275,7 +276,12 @@ func (s *BaseServer) pipeClientConn(target net.Conn, c *conn.Conn, link *conn.Li
 		}
 	}
 	start := time.Now()
-	out, in := conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
+	var out, in int64
+	if s.Bridge.IsServer() {
+		out, in = conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
+	} else {
+		out, in = conn.CopyUnmetered(target, c.Conn, link.Crypt, link.Compress, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
+	}
 	connClosed(task, c.RemoteAddr(), link.Host, in, out, start)
 }
 

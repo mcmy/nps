@@ -35,6 +35,7 @@ func TestConfigPortTaskDifferential(t *testing.T) {
 		for _, addr := range []string{"", "10.0.0.1"} {
 			for i := range ports[0] {
 				task := sentTask()
+				task.CombinedRateLimit = 0 // absent from the old configuration
 				task.TargetAddr = addr
 				tl := configPortTask(task, client, 42, ports[0], ports[1], i)
 				b, err := json.Marshal(tl)
@@ -84,7 +85,7 @@ func TestConfigPortTaskCarriesFields(t *testing.T) {
 		"RunStatus": true, "NowConn": true, "IsHttp": true, "Routes": true, "Ports": true, "TargetAddr": true,
 		"IpListPriority": true, "BlackIpList": true, "WhiteIpList": true, "RegisteredOnly": true,
 		"UserAuth": true, "HealthConfig": true, "Compress": true, "Generated": true, "ServiceKind": true, "ServiceName": true,
-		"LinkClientID": true, "LinkTargetPort": true, "LinkProtocol": true, "LinkMode": true,
+		"LinkClientID": true, "LinkTargetPort": true, "LinkProtocol": true, "LinkMode": true, "LinkRateLimit": true,
 	}
 	client := model.NewClient("vk", false, false)
 	sent := sentTask()

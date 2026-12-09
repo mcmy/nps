@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/djylb/compress"
@@ -23,9 +24,13 @@ const replyLimit = 4 << 10
 type linkConn struct {
 	*zmux.Stream
 	local, remote net.Addr
+	release       func()
 }
 
 func (c *linkConn) Close() error {
+	if c.release != nil {
+		c.release()
+	}
 	err := c.Stream.Close()
 	c.CancelRead(zmux.StreamNoError)
 	return err
@@ -45,6 +50,9 @@ func addrOrZero(a net.Addr) net.Addr {
 }
 
 func (c *linkConn) abort(code uint64) {
+	if c.release != nil {
+		c.release()
+	}
 	e := zmux.StreamErrorCode(code)
 	c.CancelWrite(e)
 	c.CancelRead(e)
@@ -77,8 +85,8 @@ func linkError(code uint64) *coreapi.LinkError {
 
 // openLink opens the TCP or UDP stream of r on zc, on the side that is the
 // entry (§4.4, §4.5). peerAlgs is what the other side decompresses.
-func openLink(ctx context.Context, zc *zmux.Conn, r coreapi.LinkRequest, peerAlgs []uint64, limits CompressLimits) (net.Conn, error) {
-	o := wire.StreamOpen{Op: wire.OpTCP, WantReply: r.WantReply, LinkID: r.LinkID, Service: r.Service}
+func openLink(ctx context.Context, zc *zmux.Conn, r coreapi.LinkRequest, peerAlgs []uint64, limits CompressLimits, backlog *relayBacklog) (net.Conn, error) {
+	o := wire.StreamOpen{Op: wire.OpTCP, WantReply: r.WantReply, LinkID: r.LinkID, Service: r.Service, IngressScope: r.IngressScope}
 	if r.Network == coreapi.NetworkUDP {
 		o.Op = wire.OpUDP
 	} else {
@@ -106,6 +114,9 @@ func openLink(ctx context.Context, zc *zmux.Conn, r coreapi.LinkRequest, peerAlg
 		return nil, err
 	}
 	lc := &linkConn{Stream: st, local: zc.LocalAddr(), remote: zc.RemoteAddr()}
+	if backlog != nil && o.Op == wire.OpTCP {
+		lc.release = sync.OnceFunc(backlog.track(st))
+	}
 	if err := st.SetPreamble(info); err != nil {
 		lc.abort(wire.CodeInternal)
 		return nil, err
@@ -121,7 +132,11 @@ func openLink(ctx context.Context, zc *zmux.Conn, r coreapi.LinkRequest, peerAlg
 			return nil, err
 		}
 	}
-	return wrapLink(lc, o, zc, limits)
+	c, err := wrapLink(lc, o, zc, limits)
+	if udp, ok := c.(*udpConn); ok {
+		udp.backlog = backlog
+	}
+	return c, err
 }
 
 // readLinkReply waits for the head of a want_reply stream (§4.2), within ctx.
@@ -196,7 +211,10 @@ func chooseCompress(want []string, peer []uint64) uint64 {
 
 // OpenLink implements coreapi.Session.
 func (s *serverSession) OpenLink(ctx context.Context, r coreapi.LinkRequest) (net.Conn, error) {
-	return openLink(ctx, s.zc, r, s.t.hello.CompressAlgs, s.a.limits)
+	if !s.t.hello.HasCap(wire.CapIngress) {
+		r.IngressScope = 0
+	}
+	return openLink(ctx, s.zc, r, s.t.hello.CompressAlgs, s.a.limits, nil)
 }
 
 // Ping implements coreapi.Session.

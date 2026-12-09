@@ -722,7 +722,8 @@ func (s *Client) EnsureWebPassword() {
 type Tunnel struct {
 	// hostRoute is the domain of the host entry a tunnel built by
 	// NewTunnelByHost serves; see LogRoute.
-	hostRoute string
+	hostRoute     string
+	hostRateScope uint64
 
 	RateLimits
 	MaxConn      int // concurrent connections; zero means unlimited
@@ -762,6 +763,8 @@ type Tunnel struct {
 	LinkTargetPort int    `json:",omitempty"`
 	LinkProtocol   string `json:",omitempty"`
 	LinkMode       string `json:",omitempty"`
+	LinkRateLimit  int    `json:",omitempty"` // shared relay budget, KiB/s
+	linkRate       *rate.Rate
 
 	Target       *Target
 	Routes       *RouteSet `json:"-"`
@@ -888,21 +891,22 @@ func NewTunnelByHost(host *Host, port int) *Tunnel {
 	host.RLock()
 	hv := host.viewLocked()
 	t := &Tunnel{
-		RateLimits:   host.shared(),
-		ServerIp:     "0.0.0.0",
-		Port:         port,
-		Mode:         "tcp",
-		Status:       !host.IsClose,
-		RunStatus:    !host.IsClose,
-		Client:       host.Client,
-		Flow:         host.Flow,
-		NoStore:      true,
-		Target:       hv.Target,
-		Routes:       host.Routes,
-		Compress:     host.Compress,
-		UserAuth:     host.UserAuth,
-		MultiAccount: hv.MultiAccount,
-		hostRoute:    host.Host,
+		RateLimits:    host.shared(),
+		ServerIp:      "0.0.0.0",
+		Port:          port,
+		Mode:          "tcp",
+		Status:        !host.IsClose,
+		RunStatus:     !host.IsClose,
+		Client:        host.Client,
+		Flow:          host.Flow,
+		NoStore:       true,
+		Target:        hv.Target,
+		Routes:        host.Routes,
+		Compress:      host.Compress,
+		UserAuth:      host.UserAuth,
+		MultiAccount:  hv.MultiAccount,
+		hostRoute:     host.Host,
+		hostRateScope: HostIngressScope(host.Id),
 	}
 	t.CopySourceLists(&host.SourceLists)
 	host.RUnlock()
@@ -957,6 +961,7 @@ func (t *Tunnel) Clone() *Tunnel {
 	}
 	c.LinkClientID, c.LinkTargetPort = t.LinkClientID, t.LinkTargetPort
 	c.LinkProtocol, c.LinkMode = t.LinkProtocol, t.LinkMode
+	c.LinkRateLimit = t.LinkRateLimit
 	c.CopySourceLists(&t.SourceLists)
 	flow := t.Flow
 	t.RUnlock()
@@ -972,7 +977,7 @@ func (t *Tunnel) Clone() *Tunnel {
 
 func (t *Tunnel) Update(other *Tunnel) {
 	t.SetMaxConn(other.MaxConn)
-	t.SetRateLimits(other.UploadLimit, other.DownloadLimit)
+	t.SetCombinedRateLimits(other.UploadLimit, other.DownloadLimit, other.CombinedRateLimit)
 	t.Lock()
 	defer t.Unlock()
 	t.ServerIp = other.ServerIp
@@ -998,6 +1003,15 @@ func (t *Tunnel) Update(other *Tunnel) {
 // already open keep counting against the edited tunnel.
 func (t *Tunnel) AdoptRuntime(previous *Tunnel) {
 	t.adopt(&previous.RateLimits)
+	if t.Mode == ModeClientLink && previous.Mode == ModeClientLink {
+		shared := previous.ClientLinkRate()
+		t.Lock()
+		t.linkRate = shared
+		if limit := limitBytes(t.LinkRateLimit); shared.Limit() != limit {
+			shared.ResetLimit(limit)
+		}
+		t.Unlock()
+	}
 	t.ControlGroup()
 	t.adoptFlow(previous)
 }
@@ -1214,7 +1228,7 @@ func (s *Host) Clone() *Host {
 
 func (s *Host) Update(h *Host) {
 	s.SetMaxConn(h.MaxConn)
-	s.SetRateLimits(h.UploadLimit, h.DownloadLimit)
+	s.SetCombinedRateLimits(h.UploadLimit, h.DownloadLimit, h.CombinedRateLimit)
 	s.Lock()
 	defer s.Unlock()
 	s.HeaderChange = h.HeaderChange

@@ -194,13 +194,13 @@ func (r storeRepository) GetClient(id int) (*model.Client, error) {
 }
 
 func (r storeRepository) SaveClient(c *model.Client) error {
-	err := r.db.JsonDb.StoreClientsToJsonFile()
+	err := r.db.PersistClients()
 	r.db.ClientChanged(c)
 	return err
 }
 
 func (r storeRepository) PersistClients() error {
-	return r.db.JsonDb.StoreClientsToJsonFile()
+	return r.db.PersistClients()
 }
 
 func (r storeRepository) PersistGlobal() error {

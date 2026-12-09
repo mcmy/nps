@@ -321,6 +321,19 @@
                             </div>
                             {{end}}
                             {{if eq true .allow_rate_limit}}
+                            {{if .isAdmin}}
+                            <div class="form-group" id="link_rate_limit">
+                                <label class="control-label font-bold" for="link_rate_limit_input" langtag="word-clientlink-rate"></label>
+                                <div class="col-sm-12"><input class="form-control" id="link_rate_limit_input" name="link_rate_limit" type="number" min="0" step="1" value="{{.t.LinkRateLimit}}"></div>
+                            </div>
+                            {{end}}
+                            <div class="form-group" id="combined_rate_limit">
+                                <label class="control-label font-bold" for="combined_rate_limit_input" langtag="word-combinedratelimit"></label>
+                                <div class="col-sm-12">
+                                    <input class="form-control" id="combined_rate_limit_input" name="combined_rate_limit" type="number" min="0" step="1" value="{{.t.CombinedRateLimit}}">
+                                    <small class="text-muted" langtag="info-combinedratelimit"></small>
+                                </div>
+                            </div>
                             <div class="form-group" id="upload_limit">
                                 <label class="control-label font-bold" for="upload_limit_input" langtag="word-uploadlimit"></label>
                                 <div class="col-sm-12">
@@ -389,15 +402,15 @@
 </script>
 <script>
     var arr = []
-    arr["all"] = ["health_check", "auth", "server_ip", "port", "target", "password", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit", "mix_proxy", "proxy_protocol", "proxy_protocol_each", "local_proxy", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
-    arr["tcp"] = ["compress_alg", "health_check", "client_id", "port", "target", "proxy_protocol", "local_proxy", "server_ip", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
-    arr["udp"] = ["compress_alg", "client_id", "port", "target", "proxy_protocol", "proxy_protocol_each", "local_proxy", "server_ip", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
-    arr["mixProxy"] = ["compress_alg", "auth", "client_id", "port", "server_ip", "mix_proxy", "dest_acl_mode", "dest_acl_rules", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
-    //arr["socks5"] = ["auth", "client_id", "port", "server_ip", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit"]
-    //arr["httpProxy"] = ["auth", "client_id", "port", "server_ip", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit"]
-    arr["secret"] = ["compress_alg", "client_id", "password", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit", "local_proxy", "no_relay", "dest_acl_mode", "dest_acl_rules"]
+    arr["all"] = ["health_check", "auth", "server_ip", "port", "target", "password", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit", "mix_proxy", "proxy_protocol", "proxy_protocol_each", "local_proxy", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
+    arr["tcp"] = ["compress_alg", "health_check", "client_id", "port", "target", "proxy_protocol", "local_proxy", "server_ip", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
+    arr["udp"] = ["compress_alg", "client_id", "port", "target", "proxy_protocol", "proxy_protocol_each", "local_proxy", "server_ip", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
+    arr["mixProxy"] = ["compress_alg", "auth", "client_id", "port", "server_ip", "mix_proxy", "dest_acl_mode", "dest_acl_rules", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit", "iplistpriority", "blackiplist", "whiteiplist", "registered_only"]
+    //arr["socks5"] = ["auth", "client_id", "port", "server_ip", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit"]
+    //arr["httpProxy"] = ["auth", "client_id", "port", "server_ip", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit"]
+    arr["secret"] = ["compress_alg", "client_id", "password", "flow_reset", "max_conn", "flow_limit", "combined_rate_limit", "upload_limit", "download_limit", "time_limit", "local_proxy", "no_relay", "dest_acl_mode", "dest_acl_rules"]
 
-    arr["clientlink"] = ["client_id", "port", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode", "flow_reset", "max_conn", "flow_limit", "time_limit"]
+    arr["clientlink"] = ["client_id", "port", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode", "link_rate_limit", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit"]
 
     function resetForm() {
         $(".form-group[id]").css("display", "none");

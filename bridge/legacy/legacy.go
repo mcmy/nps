@@ -7,17 +7,63 @@ package legacy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"strings"
 	"time"
 
 	"github.com/djylb/nps/internal/tunnelwire"
+	"github.com/djylb/nps/internal/tunnelwire/control"
 	"github.com/djylb/nps/internal/tunnelwire/mux"
 	"github.com/djylb/nps/lib/conn"
+	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/slogx"
 )
+
+// Some released clients published one symmetric per-direction entry rate.
+// Accept it on input without adding a field to this version's wire messages.
+type entryRates struct {
+	RateLimit     *int
+	UploadLimit   *int
+	DownloadLimit *int
+}
+
+func readEntry(r io.Reader, dst any) (entryRates, error) {
+	var raw json.RawMessage
+	var rates entryRates
+	if err := control.Read(r, &raw); err != nil {
+		return rates, err
+	}
+	if len(raw) == 0 {
+		return rates, nil
+	}
+	// Like control.Read, ignore a field the peer sent with an older type.
+	if err := json.Unmarshal(raw, dst); err != nil {
+		if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
+			return rates, err
+		}
+	}
+	_ = json.Unmarshal(raw, &rates)
+	return rates, nil
+}
+
+func (r entryRates) apply(target *model.RateLimits) {
+	if r.RateLimit == nil {
+		return
+	}
+	upload, download := *r.RateLimit, *r.RateLimit
+	if r.UploadLimit != nil {
+		upload = *r.UploadLimit
+	}
+	if r.DownloadLimit != nil {
+		download = *r.DownloadLimit
+	}
+	target.SetRateLimits(upload, download)
+}
 
 var log = slogx.Module("bridge")
 

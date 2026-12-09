@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+
+	"github.com/djylb/nps/lib/rate"
 )
 
 const ModeClientLink = "clientlink"
@@ -11,12 +13,38 @@ const ModeClientLink = "clientlink"
 var ErrClientLinkCycle = errors.New("client link would create a forwarding loop")
 var ErrClientLinkConflict = errors.New("client link listen address and port are already assigned")
 
+func (t *Tunnel) ClientLinkRate() *rate.Rate {
+	t.Lock()
+	defer t.Unlock()
+	if t.linkRate == nil {
+		t.linkRate = rate.NewRate(limitBytes(t.LinkRateLimit))
+	}
+	return t.linkRate
+}
+
+func (t *Tunnel) SetClientLinkRate(limit int) {
+	t.Lock()
+	defer t.Unlock()
+	if t.LinkRateLimit == limit {
+		return
+	}
+	t.LinkRateLimit = limit
+	if t.linkRate != nil {
+		t.linkRate.ResetLimit(limitBytes(limit))
+	}
+}
+
 func (t *Tunnel) ValidateClientLink() error {
+	t.RLock()
+	defer t.RUnlock()
 	if t.Client == nil || t.Client.Id <= 0 || t.LinkClientID <= 0 || t.LinkClientID == t.Client.Id {
 		return errors.New("select two distinct clients for the client link")
 	}
 	if t.Port < 1 || t.Port > 65535 || t.LinkTargetPort < 1 || t.LinkTargetPort > 65535 {
 		return errors.New("client link ports must be between 1 and 65535")
+	}
+	if t.LinkRateLimit < 0 {
+		return errors.New("client link shared rate must be non-negative")
 	}
 	ip, err := netip.ParseAddr(t.ServerIp)
 	if err != nil || ip.IsMulticast() {

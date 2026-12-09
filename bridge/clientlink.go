@@ -11,9 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/djylb/byterate"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/model"
-	"github.com/djylb/nps/lib/proxy"
+	"github.com/djylb/nps/lib/rate"
 )
 
 var ErrClientLinkPending = errors.New("waiting for both client link endpoints")
@@ -257,12 +258,21 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 		return nil, coreapi.LinkNotAllowed()
 	}
 	t, a, b := l.task, l.task.Client, l.targetClient
+	var ingress func() (int64, int64, int64)
+	if t.LinkMode != "direct" {
+		ingress = func() (int64, int64, int64) {
+			up, down := t.ConfiguredRateBytes()
+			shared, source := t.ClientLinkRate().Limit(), a.Rate.Limit()
+			return positiveMin(up, shared, source), positiveMin(down, shared, source), b.Rate.Limit()
+		}
+	}
 	flows := []*model.Flow{t.Flow, a.Flow, b.Flow}
 	relayAllowed := func() bool {
-		return t.LinkMode != "direct" && !flowTraffic(t.Flow) && !flowTraffic(a.Flow) && !flowTraffic(b.Flow)
+		return t.LinkMode != "direct" && !t.Flow.Budget().SettledExhausted() && !a.Flow.Budget().SettledExhausted() && !b.Flow.Budget().SettledExhausted()
 	}
 	return &coreapi.LinkGrant{
 		Tunnel: t.Id, Origin: l.source, Provider: b.Id, ProviderSession: l.target, Lease: l.ctx, Mode: t.LinkMode,
+		Ingress: ingress, IngressScope: t.IngressScope(),
 		Policy:       coreapi.LinkPolicy{Targets: []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(t.LinkTargetPort))}, TargetType: t.LinkProtocol},
 		Valid:        func() bool { return valid() && !flowExpired(t.Flow) && !flowExpired(a.Flow) && !flowExpired(b.Flow) },
 		RelayAllowed: relayAllowed,
@@ -271,25 +281,50 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 			return func() { x(); y(); z() }
 		},
 		Admit: func(stop func()) (func(), error) {
-			release, err := new(proxy.BaseServer).AcquireForwarding(a, t.ControlGroup())
-			if err != nil {
+			if !relayAllowed() || flowExpired(t.Flow) || flowExpired(a.Flow) || flowExpired(b.Flow) {
+				return nil, coreapi.LinkNotAllowed()
+			}
+			group := t.ControlGroup()
+			if err := group.Acquire(); err != nil {
 				return nil, err
 			}
 			unwatch := watchExpiry(stop, flows...)
-			return func() { unwatch(); release() }, nil
+			return sync.OnceFunc(func() { unwatch(); group.Release() }), nil
 		},
 		Limiters: func() (coreapi.Limiter, coreapi.Limiter) {
-			up := newPipeLimiter(nil, flows[:2], b.Flow, true)
-			down := newPipeLimiter(nil, flows[:2], b.Flow, false)
-			for group := t.ControlGroup(); group != nil; group = group.Parent() {
-				up.counters = append(up.counters, group.Traffic())
-				down.counters = append(down.counters, group.Traffic())
+			group := t.ControlGroup()
+			b.ControlGroup() // Initialize B's client budget if needed.
+			a.RLock()
+			sourceRate := a.Rate
+			a.RUnlock()
+			b.RLock()
+			targetRate := b.Rate
+			b.RUnlock()
+			read, write, targetTraffic := rate.PeerRelayRates(sourceRate, targetRate, t.ClientLinkRate(), t.RateLimiter())
+			up := newPipeLimiter(write, flows[:2], b.Flow, true)
+			down := newPipeLimiter(read, flows[:2], b.Flow, false)
+			up.pipeFlow = byterate.NewReservationFlow(up.limit)
+			down.pipeFlow = byterate.NewReservationFlow(down.limit)
+			for g := group; g != nil; g = g.Parent() {
+				up.counters = append(up.counters, g.Traffic())
+				down.counters = append(down.counters, g.Traffic())
 			}
-			exit := b.ControlGroup()
-			up.counters = append(up.counters, exit.Traffic())
-			down.counters = append(down.counters, exit.Traffic())
+			if targetTraffic != nil {
+				up.counters = append(up.counters, targetTraffic)
+				down.counters = append(down.counters, targetTraffic)
+			}
 			return up, down
 		},
 		AddDirect: func(in, out uint64) { t.Flow.AddDirect(clampInt64(in), clampInt64(out)) },
 	}, nil
+}
+
+func positiveMin(values ...int64) int64 {
+	var smallest int64
+	for _, v := range values {
+		if v > 0 && (smallest == 0 || v < smallest) {
+			smallest = v
+		}
+	}
+	return smallest
 }

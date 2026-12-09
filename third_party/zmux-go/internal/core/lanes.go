@@ -1,0 +1,568 @@
+package core
+
+import (
+	"crypto/subtle"
+	"slices"
+
+	"github.com/zmuxio/zmux-go/internal/join"
+	"github.com/zmuxio/zmux-go/internal/wire"
+	"github.com/zmuxio/zmux-go/varint"
+)
+
+// Lanes. A pipe whose carrier is
+// a stream of a multi-stream connection may carry its records over several
+// streams of that connection. The outbound side opens lanes on demand and
+// binds stream directions to them; the inbound side attaches the lanes the
+// peer opens, routed by the Lane Key.
+
+// laneOut is the lane state of an outbound pipe.
+type laneOut struct {
+	pending   *outLane
+	copyLane  *outLane // the copy lane, nil when none
+	next      uint64   // next lane number
+	offered   bool     // the carrier offers lanes
+	requested bool     // a lane open is pending at the driver
+	// openFailed: the last lane open failed and none opened since; no
+	// direction waits for a lane then (a later open may still succeed)
+	openFailed bool
+	refused    bool
+}
+
+// laneLimit is the number of lanes the peer accepts on our pipes.
+func (s *Session) laneLimit() uint64 {
+	if !s.feat.LanesOut {
+		return 1
+	}
+	return s.peer.MaxLanes
+}
+
+// OutLanes returns the open outbound lanes of a pipe, lane 0 first.
+func (s *Session) OutLanes(pipe uint64, dst []uint64) []uint64 {
+	p := s.pipe(pipe)
+	if p == nil || p.out == nil {
+		return dst
+	}
+	for _, l := range p.out.lanes {
+		if !l.refused {
+			dst = append(dst, l.lane)
+		}
+	}
+	return dst
+}
+
+// Lane bindings. A stream direction binds to a lane of a pipe only once a
+// batch carrying its STREAM frames was produced for that lane (bindBatch),
+// up to the lane position after the batch; it never moves to another lane
+// of the pipe while bound, a later batch on the same lane extends the end,
+// and the lane's acknowledgement reaching the end releases it (lanesAcked).
+// Choosing a lane (laneFor) changes nothing, so every lane's writer gets the
+// same answer for a direction.
+//
+// Every STREAM frame of a lane-capable pipe is noted, lane 0's included:
+// a direction with unacknowledged data on lane 0 from before the pipe had
+// data lanes is bound there and stays until it is acknowledged.
+
+// laneBind is a direction bound to a lane up to lane position end.
+type laneBind struct {
+	st  *Stream
+	end uint64
+}
+
+// laneFor returns the lane stream direction st writes on now on pipe p:
+// the lane it is bound to, or the lane of the batch being assembled that
+// already carries it; lane 0 for the directions that go there; else the
+// confirmed data lane with the fewest bound directions (the batch being
+// assembled counting its directions as bound), then the fewest
+// unacknowledged bytes, then the lowest number; lane 0 while there is
+// none. It changes nothing.
+func (s *Session) laneFor(p *Pipe, st *Stream) *outLane {
+	d := p.out
+	if l := d.boundLane(st); l != nil {
+		return l
+	}
+	lane0 := d.lanes[0]
+	if !d.lo.offered || s.onLane0(st) || s.laneLimit() <= 1 {
+		return lane0
+	}
+	var best *outLane
+	bestN := 0
+	for _, x := range d.lanes[1:] {
+		if !d.dataLane(x) {
+			continue
+		}
+		n := d.boundCount(x)
+		if best == nil || n < bestN || n == bestN && x.pos-x.acked < best.pos-best.acked {
+			best, bestN = x, n
+		}
+	}
+	if best == nil {
+		return lane0
+	}
+	return best
+}
+
+// boundLane returns the lane st is bound to, or the lane of the batch being
+// assembled that carries it; nil when neither.
+func (d *outDir) boundLane(st *Stream) *outLane {
+	if n, ok := d.laneOf[st]; ok {
+		return d.lane(n)
+	}
+	if d.asm != nil {
+		if _, ok := d.asm.touchedSet[st]; ok {
+			return d.asmLane
+		}
+	}
+	return nil
+}
+
+// boundCount is the number of directions bound to lane x, with those the
+// batch being assembled for it carries and that are not bound yet.
+func (d *outDir) boundCount(x *outLane) int {
+	n := len(x.boundSt)
+	if d.asm != nil && d.asmLane == x {
+		n += d.asm.touchedUnbound
+	}
+	return n
+}
+
+// dataLane reports a lane that stream data may be placed on.
+func (d *outDir) dataLane(x *outLane) bool {
+	return x.lane != 0 && x.confirmed && !x.refused && x != d.lo.copyLane
+}
+
+// wantsDataLane reports that an unbound direction that does not go on lane
+// 0 finds no data lane free (every one has a bound direction, the batch
+// being assembled counting its own, or there is none), so a new lane
+// would be useful.
+func (s *Session) wantsDataLane(p *Pipe, st *Stream) bool {
+	d := p.out
+	if !d.lo.offered || s.onLane0(st) || d.boundLane(st) != nil {
+		return false
+	}
+	for _, x := range d.lanes[1:] {
+		if d.dataLane(x) && d.boundCount(x) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// lanePlace is the one decision whether lane ol of pipe p writes direction
+// st now; the writer and the pending-data estimate both use it. other is
+// the lane st belongs to when that is not ol; want reports that a new data
+// lane would be useful. It changes nothing.
+func (s *Session) lanePlace(p *Pipe, ol *outLane, st *Stream) (writes bool, other *outLane, want bool) {
+	if l := s.laneFor(p, st); l != ol {
+		return false, l, false
+	}
+	if ol.lane == 0 && s.lane0Held(p, st) {
+		// A data lane takes it once lane 0 acknowledges it.
+		return false, nil, false
+	}
+	if s.wantsDataLane(p, st) {
+		// Every data lane is taken, this one included: while another lane
+		// can still come, the direction waits for it rather than share
+		// this lane.
+		return ol.lane == 0 || !s.laneComing(p), nil, true
+	}
+	return true, nil, false
+}
+
+// lane0Held reports a direction that need not go on lane 0 but is bound
+// there (its data went out before the pipe had a data lane) while a
+// confirmed, usable data lane exists: lane 0 writes no more of it, so its
+// binding ends once lane 0 acknowledges what it carried and placement then
+// puts it on a data lane. Directions never move between data lanes.
+func (s *Session) lane0Held(p *Pipe, st *Stream) bool {
+	d := p.out
+	if n, ok := d.laneOf[st]; !ok || n != 0 || s.onLane0(st) {
+		return false
+	}
+	for _, x := range d.lanes[1:] {
+		if d.dataLane(x) && !x.shut {
+			return true
+		}
+	}
+	return false
+}
+
+// laneComing reports that the pipe can still get a data lane: one is
+// requested or opening, or the peer accepts more, and the last open did
+// not fail. A direction waits for a coming lane only while one can come,
+// so an open the driver keeps failing never starves it.
+func (s *Session) laneComing(p *Pipe) bool {
+	lo := &p.out.lo
+	if lo.refused || !lo.offered || s.state >= StateClosing {
+		return false
+	}
+	if lo.openFailed {
+		return false
+	}
+	return lo.requested || lo.pending != nil || uint64(len(p.out.lanes)) < s.laneLimit()
+}
+
+// onLane0 reports a stream direction that lane 0 carries: the redundant ones in
+// multipath, urgency 0 to 2 without.
+func (s *Session) onLane0(st *Stream) bool {
+	if s.feat.Multipath {
+		return s.redundant(st)
+	}
+	return st.urgency <= 2
+}
+
+// bindBatch binds the directions whose STREAM frames a batch produced for
+// lane ol of pipe p carried, up to end, the lane position after the batch.
+func (s *Session) bindBatch(p *Pipe, ol *outLane, touched []*Stream, end uint64) {
+	d := p.out
+	for _, st := range touched {
+		if n, ok := d.laneOf[st]; ok {
+			if n != ol.lane {
+				panic("zmux: a bound stream direction moved to another lane")
+			}
+			if i, ok := ol.bindIdx[st]; ok {
+				ol.boundSt[i].end = max(ol.boundSt[i].end, end)
+			}
+			continue
+		}
+		if d.laneOf == nil {
+			d.laneOf = make(map[*Stream]uint64)
+		}
+		d.laneOf[st] = ol.lane
+		if ol.bindIdx == nil {
+			ol.bindIdx = make(map[*Stream]int)
+		}
+		ol.bindIdx[st] = len(ol.boundSt)
+		ol.boundSt = append(ol.boundSt, laneBind{st: st, end: end})
+	}
+}
+
+// unbindLane drops a stream direction's lane bindings on every pipe.
+func (s *Session) unbindLane(st *Stream) {
+	for _, p := range s.pipes {
+		d := p.out
+		if d == nil {
+			continue
+		}
+		n, ok := d.laneOf[st]
+		if !ok {
+			continue
+		}
+		delete(d.laneOf, st)
+		if l := d.lane(n); l != nil {
+			if i, ok := l.bindIdx[st]; ok {
+				l.removeBinding(i)
+			}
+		}
+	}
+}
+
+// forgetLaneBindings drops the bindings of a failed pipe: its lanes carry
+// nothing more.
+func (d *outDir) forgetLaneBindings() {
+	d.laneOf = nil
+	for _, l := range d.lanes {
+		clear(l.boundSt)
+		l.boundSt = l.boundSt[:0]
+		clear(l.bindIdx)
+	}
+}
+
+func (ol *outLane) removeBinding(i int) {
+	last := len(ol.boundSt) - 1
+	delete(ol.bindIdx, ol.boundSt[i].st)
+	if i != last {
+		ol.bindIdx[ol.boundSt[last].st] = i
+	}
+	ol.boundSt[i] = ol.boundSt[last]
+	ol.boundSt[last] = laneBind{}
+	ol.boundSt = ol.boundSt[:last]
+}
+
+// wantLane asks the driver for a new lane when the rules allow one.
+func (s *Session) wantLane(p *Pipe) {
+	d := p.out
+	lo := &d.lo
+	if lo.refused || lo.requested || lo.pending != nil || !lo.offered {
+		return
+	}
+	if d.lanes[0].acked == 0 || uint64(len(d.lanes)) >= s.laneLimit() || s.state >= StateClosing {
+		return
+	}
+	lo.requested = true
+	s.act(Action{Kind: ActOpenLane, Pipe: p.id})
+}
+
+// LaneOpened attaches the stream the driver opened for a requested lane
+// and returns its lane number.
+// sig wakes the lane's writer.
+func (s *Session) LaneOpened(pipe uint64, info CarrierInfo, sig *WriteSignal) (uint64, bool) {
+	p := s.pipe(pipe)
+	if p == nil || p.out == nil || s.state >= StateClosing {
+		return 0, false
+	}
+	lo := &p.out.lo
+	lo.requested = false
+	if lo.refused {
+		return 0, false
+	}
+	lo.openFailed = false
+	if lo.next == 0 {
+		lo.next = 1
+	}
+	l := &outLane{lane: lo.next, info: info, laneFirst: true, openedAt: s.now, sig: sig}
+	lo.next++
+	lo.pending = l
+	l.confirmTimer.Value = p
+	s.laneTimers.Set(&l.confirmTimer, l.openedAt.Add(s.cfg.JoinTimeout))
+	p.out.lanes = append(p.out.lanes, l)
+	s.wakePipe(p)
+	return l.lane, true
+}
+
+// LaneOpenFailed reports that a requested lane could not be opened now.
+func (s *Session) LaneOpenFailed(pipe uint64) {
+	if p := s.pipe(pipe); p != nil && p.out != nil {
+		p.out.lo.requested, p.out.lo.openFailed = false, true
+		// Directions waiting for the lane take the lanes there are.
+		s.wakeAllWriters()
+	}
+}
+
+// writeLaneFirst writes the PIPE_LANE record of a new lane.
+func (s *Session) writeLaneFirst(w *recWriter, p *Pipe, ol *outLane) {
+	key := s.peer.LaneKey[:]
+	n := varint.SizeVarint(wire.TypePipeLane) + 16 + varint.SizeVarint(p.id) + varint.SizeVarint(ol.lane)
+	if !w.frame(n, true, func(b []byte) []byte { return wire.AppendPipeLane(b, key, p.id, ol.lane) }) {
+		return
+	}
+	ol.laneFirst = false
+	w.end()
+	w.closed = true // nothing else until the lane is confirmed
+	w.laneOnly = true
+}
+
+// laneConfirmed marks a lane confirmed by a PIPE_ACK above 0.
+func (s *Session) laneConfirmed(p *Pipe, ol *outLane) {
+	if ol.confirmed || ol.lane == 0 {
+		return
+	}
+	ol.confirmed = true
+	if p.out.lo.pending == ol {
+		p.out.lo.pending = nil
+		s.laneTimers.Cancel(&ol.confirmTimer)
+	}
+	s.wakeAllWriters()
+}
+
+// laneRefused handles a lane that ended before it was confirmed.
+func (s *Session) laneRefused(p *Pipe, ol *outLane) {
+	ol.refused = true
+	p.out.lo.refused = true
+	if p.out.lo.pending == ol {
+		p.out.lo.pending = nil
+		s.laneTimers.Cancel(&ol.confirmTimer)
+	}
+	s.act(Action{Kind: ActResetLane, Pipe: p.id, Lane: ol.lane})
+	s.checkLingerDone() // a close's wait no longer counts the lane
+}
+
+// lanesAcked runs after an acknowledgement advance on a lane.
+func (s *Session) lanesAcked(p *Pipe, ol *outLane) {
+	if ol.acked > 0 {
+		s.laneConfirmed(p, ol)
+	}
+	// A direction stays bound until its data on the lane is acknowledged.
+	for i := 0; i < len(ol.boundSt); {
+		if b := ol.boundSt[i]; b.end <= ol.acked {
+			delete(p.out.laneOf, b.st)
+			ol.removeBinding(i)
+			continue
+		}
+		i++
+	}
+	if s.closeFr.waitLanes && s.lanesCovered() {
+		s.endLaneWait()
+	}
+	s.wakeAllWriters()
+}
+
+// lanesCovered reports whether the records CONNECTION_CLOSE must not
+// overtake are acknowledged (up to the last ack-eliciting one: a record of
+// PIPE_ACK or PADDING alone is never acknowledged): those on lanes other
+// than 0 or, in a
+// multipath session, whose peer closes on the first copy it reads, those
+// on every lane of every pipe that has not failed, and what a failed or
+// suspect pipe's loss queued to go again (it is covered once a live pipe's
+// PIPE_ACK covers its new copy). Without a live outbound pipe nothing more
+// can be covered, nor once every inbound lane has ended: a PIPE_ACK could
+// only arrive on one.
+func (s *Session) lanesCovered() bool {
+	if s.inboundEnded() {
+		return true
+	}
+	live := false
+	for _, p := range s.pipes {
+		if p.out == nil || p.out.failed {
+			continue
+		}
+		live = true
+		lanes := p.out.lanes[1:]
+		if s.feat.Multipath {
+			lanes = p.out.lanes
+		}
+		for _, l := range lanes {
+			if !l.refused && l.acked < l.elicitPos {
+				return false
+			}
+		}
+	}
+	return !live || !s.feat.Multipath || !s.resendPending()
+}
+
+// inboundEnded reports whether every inbound pipe has ended (also when
+// there is none).
+func (s *Session) inboundEnded() bool {
+	for _, p := range s.pipes {
+		if p.in != nil && !p.in.ended {
+			return false
+		}
+	}
+	return true
+}
+
+// resendPending reports information a pipe's loss queued to go again and
+// not yet sent: stream data or a FIN to re-send, or a queued stream
+// control frame (RESET_STREAM, STOP_SENDING, ...).
+func (s *Session) resendPending() bool {
+	if s.ctlHead != nil {
+		return true
+	}
+	for _, st := range s.streams {
+		if m := st.snd.mps; st.hasS && m != nil && (m.resend.len() > 0 || m.finResend) {
+			if _, ok := s.planResend(st); ok { // drops what is no longer to send
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ---- inbound lanes ----
+
+// expireLanes refuses lanes not confirmed within the join timeout.
+func (s *Session) expireLanes(now Time) {
+	for d := s.laneTimers.PopDue(now); d != nil; d = s.laneTimers.PopDue(now) {
+		p := d.Value
+		if p.out != nil && p.out.lo.pending != nil {
+			s.laneRefused(p, p.out.lo.pending)
+		}
+	}
+}
+
+// LaneKey returns the session's own Lane Key (what PIPE_LANE toward it
+// carries), and whether lanes are available toward it.
+func (s *Session) LaneKey() ([16]byte, bool) {
+	return s.cfg.Local.LaneKey, s.cfg.Local.Has&wire.HasLanes != 0
+}
+
+// LaneKeyMatches compares a key in constant time.
+func (s *Session) LaneKeyMatches(key []byte) bool {
+	k := s.cfg.Local.LaneKey
+	return len(key) == 16 && subtle.ConstantTimeCompare(k[:], key) == 1
+}
+
+// SetCarrierConn records the carrier connection of a pipe's lane 0.
+func (s *Session) SetCarrierConn(pipe uint64, conn any) {
+	if p := s.pipe(pipe); p != nil {
+		if p.conn != nil && p.conn != conn {
+			s.replaceDatagramPath(p)
+		}
+		p.conn = conn
+	}
+}
+
+// AcceptLane attaches an inbound lane whose first record starts with a
+// PIPE_LANE naming (pipe, lane) and carrying this session's key. It returns
+// false when the stream must be aborted without any effect (a lane that names no
+// usable pipe of this session); protocol violations close the session.
+func (s *Session) AcceptLane(conn any, pipe, lane uint64, info CarrierInfo) bool {
+	if s.state >= StateClosing || !s.peerSeen {
+		return false
+	}
+	p := s.pipe(pipe)
+	if p == nil || p.in == nil || p.in.ended || p.conn == nil || p.conn != conn {
+		return false
+	}
+	if p.mp != nil && p.mp.mode == join.Sealed {
+		return false // a lane would carry raw records past the protection
+	}
+	if !s.feat.LanesIn {
+		s.failLocal(&wire.Error{Code: wire.FrameEncodingError, FrameType: wire.TypePipeLane,
+			Reason: "PIPE_LANE without lanes in use"})
+		return false
+	}
+	if lane == 0 || lane >= s.cfg.Local.MaxLanes || p.in.lane(lane) != nil {
+		s.failLocal(wire.NewError(wire.ProtocolViolation, "invalid lane", "pipe", pipe, "value", lane))
+		return false
+	}
+	p.in.lanes = append(p.in.lanes, &inLane{lane: lane, info: info, expectLane: true})
+	return true
+}
+
+// dataTurn reports whether data lane ol may take new stream data from the
+// pipe's paced room now: lane 0 and the copy
+// lane always; a data lane once per round while another data lane that
+// asked has not had its turn, so a lane bound later is not starved by the
+// lanes whose writers come first.
+func (s *Session) dataTurn(p *Pipe, ol *outLane) bool {
+	if ol.lane == 0 || ol == p.out.lo.copyLane || !ol.served {
+		return true
+	}
+	for _, x := range p.out.lanes[1:] {
+		if x != ol && x.waiting && !x.served {
+			ol.waiting = true
+			return false
+		}
+	}
+	for _, x := range p.out.lanes[1:] { // everyone had a turn: a new round
+		x.served = false
+	}
+	return true
+}
+
+// tookTurn records a data batch of ol and wakes the lanes waiting for
+// their turn.
+func (s *Session) tookTurn(p *Pipe, ol *outLane) {
+	if ol.lane == 0 || ol == p.out.lo.copyLane {
+		return
+	}
+	ol.served, ol.waiting = true, false
+	for _, x := range p.out.lanes[1:] {
+		if x.waiting {
+			s.wakeLaneWriter(p, x)
+		}
+	}
+}
+
+// copyLaneOf returns p's copy lane: the
+// lowest-numbered confirmed lane above 0 with no bound stream direction,
+// kept while it serves; when there is none a lane is requested and nil
+// returned.
+func (s *Session) copyLaneOf(p *Pipe) *outLane {
+	lo := &p.out.lo
+	if !lo.offered || s.laneLimit() <= 1 {
+		return nil
+	}
+	if c := lo.copyLane; c != nil && !c.refused && !c.shut && slices.Contains(p.out.lanes, c) {
+		return c
+	}
+	lo.copyLane = nil
+	for _, x := range p.out.lanes[1:] {
+		if x.confirmed && !x.refused && !x.shut && len(x.boundSt) == 0 {
+			lo.copyLane = x
+			return x
+		}
+	}
+	s.wantLane(p)
+	return nil
+}

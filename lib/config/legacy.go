@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 
+	"github.com/djylb/nps/lib/textutil"
+
 	"github.com/djylb/nps/lib/model"
 )
 
@@ -193,4 +195,25 @@ func (c *Config) ConvertFileTunnels() {
 		out = append(out, cs...)
 	}
 	c.Tasks = out
+}
+
+// legacyEntryRates maps the earlier symmetric rate to each missing direction.
+// An explicit zero is an unlimited direction, irrespective of key order.
+func legacyEntryRates(body string, keys map[string]bool) string {
+	if !keys["rate_limit"] {
+		return body
+	}
+	var value string
+	for _, line := range textutil.SplitLines(body) {
+		if item, ok := splitKV(line); ok && item[0] == "rate_limit" {
+			value = item[1]
+		}
+	}
+	if !keys["upload_limit"] {
+		body += "\nupload_limit=" + value
+	}
+	if !keys["download_limit"] {
+		body += "\ndownload_limit=" + value
+	}
+	return body
 }

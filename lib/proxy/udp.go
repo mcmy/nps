@@ -24,8 +24,8 @@ const (
 
 type UdpModeServer struct {
 	*BaseServer
-	listener *udpflow.PacketListener
-	socket   net.PacketConn
+	listener net.Listener
+	socket   *net.UDPConn
 }
 
 func NewUdpModeServer(bridge NetBridge, task *model.Tunnel, allowLocalProxy bool) *UdpModeServer {
@@ -43,7 +43,11 @@ func (s *UdpModeServer) RestoreBind(_, udp net.Addr) error {
 func (s *UdpModeServer) prepareBind(address string) error {
 	return s.BindLocked(func() error {
 		if s.socket == nil {
-			socket, err := net.ListenPacket("udp", address)
+			addr, err := net.ResolveUDPAddr("udp", address)
+			if err != nil {
+				return err
+			}
+			socket, err := net.ListenUDP("udp", addr)
 			if err != nil {
 				return err
 			}
@@ -62,17 +66,15 @@ func (s *UdpModeServer) Bind() error {
 		if s.listener != nil {
 			return nil
 		}
-		pc := s.socket
-		if s.Task.View().Mode != model.ModeClientLink {
-			pc = rate.NewVisitorPacketConn(pc, s.Task.Client.Rate, s.Task.RateLimiter())
+		if s.Bridge.IsServer() && s.Task.View().Mode != model.ModeClientLink {
+			policy := rate.VisitorPacketAdmission(s.Task.Client.Rate, s.Task.RateLimiter())
+			s.listener = newLimitedUDPListener(s.socket, policy, func(peer net.Addr) bool {
+				return !datagramDenied(peer, s.Bridge.GlobalSource(), s.Task.Client, s.Task.View().Source)
+			})
+		} else {
+			s.listener = udpflow.NewPacketListener(s.socket, udpflow.WithPacketIdleTimeout(udpSessionIdleTimeout),
+				udpflow.WithPacketQueue(udpSessionQueue))
 		}
-		s.listener = udpflow.NewPacketListener(pc,
-			udpflow.WithPacketAcceptFilter(func(peer net.Addr, _ []byte) bool {
-				return !s.Bridge.IsServer() || !datagramDenied(peer, s.Bridge.GlobalSource(), s.Task.Client, s.Task.View().Source)
-			}),
-			udpflow.WithPacketIdleTimeout(udpSessionIdleTimeout),
-			udpflow.WithPacketQueue(udpSessionQueue),
-		)
 		return nil
 	})
 }
@@ -122,6 +124,7 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 	isLocal := s.AllowLocalProxy && route.Target.LocalProxy || s.Task.Client.Id < 0
 	link := conn.NewLink(conn.LinkUDP, route.Target.TargetStr, s.Task.Client.Cnf.Crypt, s.Task.Client.Cnf.Compress, addr.String(), isLocal)
 	link.Option.Node = route.Node
+	link.Option.IngressScope = s.Task.IngressScope()
 	clientConn, err := s.Bridge.Session(s.Task.Client.Id).OpenLink(link, s.Task.Id)
 	if err != nil {
 		relayFailed(s.Task, route.Target.TargetStr, err)
@@ -144,16 +147,25 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 	// every datagram with ProxyProtocolEach. It is built once.
 	var visitorSide io.ReadWriteCloser = visitor
 	var hc *headerConn
+	var uploadPayload func(int64) int64
 	if hdr := conn.ProxyProtocolHeader(route.Target.ProxyProtocol, addr, &net.UDPAddr{Port: s.Task.Port}); hdr != nil {
 		if header, err := hdr.AppendBinary(nil); err != nil {
 			log.Warn("proxy protocol header not built", "src_ip", srcIP(addr), "err", err)
 		} else {
 			hc = &headerConn{Conn: visitor, header: header, each: route.Target.ProxyProtocolEach}
 			visitorSide = hc
+			uploadPayload = func(written int64) int64 {
+				return max(0, written-int64(hc.prefixSize))
+			}
 		}
 	}
 	// The relay ends with either side and closes both.
-	in, out, err = netx.Relay(context.Background(), visitorSide, tunnel)
+	var options []netx.RelayOption
+	if s.Bridge.IsServer() && s.Task.View().Mode != model.ModeClientLink {
+		up, down := rate.DatagramFlows(s.Task.Client.Rate, s.Task.RateLimiter(), uploadPayload)
+		options = append(options, netx.WithRelayFlows(up, down))
+	}
+	in, out, err = netx.Relay(context.Background(), visitorSide, tunnel, options...)
 	if hc != nil {
 		in = hc.payload // the datagrams without their headers
 	}
@@ -167,13 +179,15 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 // first only unless each is set.
 type headerConn struct {
 	net.Conn
-	header  []byte
-	payload int64 // the bytes read without the headers
-	each    bool
+	header     []byte
+	payload    int64 // the bytes read without the headers
+	prefixSize int   // bytes prepended to the most recently read datagram
+	each       bool
 }
 
 func (c *headerConn) Read(p []byte) (int, error) {
 	h := len(c.header)
+	c.prefixSize = h
 	if h == 0 {
 		n, err := c.Conn.Read(p)
 		c.payload += int64(n)
@@ -195,8 +209,8 @@ func (c *headerConn) Read(p []byte) (int, error) {
 }
 
 func (s *UdpModeServer) Close() error {
-	var listener *udpflow.PacketListener
-	var socket net.PacketConn
+	var listener net.Listener
+	var socket *net.UDPConn
 	s.MarkClosed(func() { listener, socket = s.listener, s.socket })
 	if listener != nil {
 		_ = listener.Close()

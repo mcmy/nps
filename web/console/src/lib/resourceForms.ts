@@ -61,6 +61,8 @@ const client: Field[] = [
   ]),
 ];
 
+const combinedRate: Field = { key: 'combined_rate_limit', label: '本条目所有中转连接双向合计上限（KiB/s，0 不限）', numeric: true, path: 'CombinedRateLimit', feature: 'allow_rate_limit', group: '配额' };
+
 const common: Field[] = [
   { key: 'remark', label: '备注', path: 'Remark' },
   { key: 'target', label: '目标地址', path: 'Target.TargetStr', area: true },
@@ -89,6 +91,8 @@ const tunnel: Field[] = [
   { key: 'link_target_port', label: '客户端 B 的回环端口', path: 'LinkTargetPort', modes: ['clientlink'], numeric: true, required: true },
   { key: 'link_protocol', label: '监听协议', path: 'LinkProtocol', modes: ['clientlink'], options: ['tcp', 'udp', 'all'] },
   { key: 'link_mode', label: '连接方式', path: 'LinkMode', modes: ['clientlink'], options: ['auto', 'relay', 'direct'] },
+  { ...combinedRate, modes: [...listenerModes, 'secret'] },
+  { key: 'link_rate_limit', label: '中转双向合计上限（KiB/s）', path: 'LinkRateLimit', modes: ['clientlink'], numeric: true, group: '配额', feature: 'allow_rate_limit', admin: true },
   ...grouped('路由', [
     { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret'] },
     { key: 'no_relay', label: '中继策略', path: 'NoRelay', options: yesNo, modes: ['secret'] },
@@ -108,6 +112,7 @@ const tunnel: Field[] = [
 const host: Field[] = [
   { key: 'host', label: '域名', path: 'Host', required: true },
   { key: 'scheme', label: '协议', path: 'Scheme', options: ['all', 'http', 'https'] },
+  combinedRate,
   ...common.filter(field => field.group !== '网络'),
   ...grouped('请求处理', [
     ...common.filter(field => field.group === '网络'),
@@ -181,7 +186,6 @@ export function fieldValue(field: Field, resource: Resource, raw: AnyRecord, edi
 
 export function visibleField(field: Field, discovery: Discovery, editing: boolean, values: Record<string, string>) {
   const mode = values.type;
-  if (mode === 'clientlink' && ['upload_limit', 'download_limit'].includes(field.key)) return false;
   if (mode === 'clientlink' && !field.modes && !['remark', 'type'].includes(field.key) && field.group !== '配额') return false;
   if (field.edit && !editing || field.admin && !discovery.session.is_admin) return false;
   if (field.modes && !field.modes.includes(mode)) return false;

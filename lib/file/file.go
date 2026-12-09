@@ -269,7 +269,7 @@ func (s *JsonDb) GetClient(id int) (c *model.Client, err error) {
 	return
 }
 
-// OnEntriesChanged makes f called after tunnels or hosts of s were stored
+// OnEntriesChanged makes f called after forwarding settings were stored
 // or changed in place, without any lock held; f must return promptly. The
 // server that owns s sets it before it starts.
 func (s *DbUtils) OnEntriesChanged(f func()) { s.JsonDb.entriesChanged.Store(&f) }
@@ -298,6 +298,12 @@ func (s *JsonDb) StoreClientsToJsonFile() error {
 	s.clientLock.Lock()
 	defer s.clientLock.Unlock()
 	return storeSyncMapToFile(&s.Clients, s.ClientFilePath)
+}
+
+// PersistClients saves administrative client changes and refreshes live policies.
+func (s *DbUtils) PersistClients() error {
+	defer s.JsonDb.notifyEntriesChanged()
+	return s.JsonDb.StoreClientsToJsonFile()
 }
 
 func (s *JsonDb) StoreGlobalToJsonFile() error {

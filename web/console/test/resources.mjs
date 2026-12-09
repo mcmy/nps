@@ -253,16 +253,25 @@ export async function verifyLegacy(browser, panel, { clientID, asset }) {
   await page.goto(panel + '/index/edit?id=' + link.Id);
   const linkForm = page.locator('form.resource-form');
   assert.equal(await linkForm.locator('select[name=type]').inputValue(), 'clientlink');
-  const modeLabel = linkForm.locator('[langtag=word-clientlink-mode]');
-  for (const [lang, label] of [['en-US', 'Connection mode'], ['zh-CN', '连接方式']]) {
+  await linkForm.locator('button:has([langtag=word-expandadvanced])').click();
+  const limitLabel = linkForm.locator('[langtag=word-clientlink-rate]');
+  for (const [lang, label] of [
+    ['en-US', 'Combined relay rate limit (KiB/s)'], ['zh-CN', '中转双向合计上限（KiB/s）'],
+  ]) {
     await page.locator('#languagemenu').click();
     await page.locator(`#languagemenu + ul li[lang=${lang}] a`).click();
-    await modeLabel.filter({ hasText: label }).waitFor();
+    await limitLabel.filter({ hasText: label }).waitFor();
   }
+  await linkForm.locator('input[name=link_rate_limit]').fill('384');
+  const linkEdit = page.waitForResponse(response => response.url().endsWith('/index/edit') && response.request().method() === 'POST');
+  await linkForm.locator('button.btn-success').click();
+  assert.equal((await linkEdit).status(), 200);
+  const linkSaved = await (await page.request.post(panel + '/api/v1/index/getonetunnel', { form: { id: link.Id } })).json();
+  assert.equal(linkSaved.data.LinkRateLimit, 384);
   assert.equal((await page.request.get(new URL(asset, panel).href)).status(), 404);
   assert.deepEqual(forbidden, []);
   await page.context().close();
-  console.log('passed: classic landing, login, both Docker generators, client link list and bilingual form, modern asset denied');
+  console.log('passed: classic landing, login, both Docker generators, client link list and quota edit, modern asset denied');
 }
 
 export async function verifyTunnelModes(browser, panel, clientID) {
@@ -319,18 +328,24 @@ export async function verifyTunnelModes(browser, panel, clientID) {
         await choose(panelBody().locator('[data-picker=link_client_id]'), String(target.id));
         await choose(panelBody().locator('[data-picker=link_protocol]'), 'all');
         await choose(panelBody().locator('[data-picker=link_mode]'), 'relay');
+        await group('配额');
+        await input('link_rate_limit').fill('256');
         const id = await save('add');
         const record = await read(id);
         assert.equal(record.LinkClientID, target.id);
         assert.equal(record.LinkMode, 'relay');
         assert.equal(record.LinkProtocol, 'all');
+        assert.equal(record.LinkRateLimit, 256);
         await choose(page.getByRole('button', { name: '模式筛选' }), mode);
         const row = page.locator('#resource-' + id);
         await row.getByRole('button', { name: '编辑', exact: true }).click();
         await choose(panelBody().locator('[data-picker=link_mode]'), 'direct');
+        await group('配额');
+        await input('link_rate_limit').fill('0');
         await save('edit');
         const edited = await read(id);
         assert.equal(edited.LinkMode, 'direct');
+        assert.equal(edited.LinkRateLimit ?? 0, 0);
         await choose(page.getByRole('button', { name: '模式筛选' }), '');
         continue;
       } else {

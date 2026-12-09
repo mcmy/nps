@@ -55,7 +55,9 @@ type ClientRecord struct {
 	VisitorOnly bool
 	// Shaping is the client's shaping switch (§13).
 	Shaping bool
-	VKey    string
+	// IngressBPS determines when rate-only edits need a new CONFIG.
+	IngressBPS int64
+	VKey       string
 	// Compress is the client's default compression, algorithms in order of
 	// preference (§7): the first the peer can decompress is used.
 	Compress []string
@@ -98,7 +100,13 @@ type LinkRequest struct {
 	// Service names the virtual service to reach instead of a target (§8),
 	// from ServiceID.
 	Service []byte
+	// IngressScope is the optional producer policy of this relayed link.
+	// Zero leaves the producer outside server ingress pacing.
+	IngressScope uint64
 }
+
+// IngressBudget is a configured byte rate for the NPC's relayed traffic.
+type IngressBudget = wire.IngressBudget
 
 // ServiceKindFile is the kind of a file service.
 const ServiceKindFile = "file"
@@ -346,6 +354,19 @@ type Limiter interface {
 	MaxBurstBytes() int64
 }
 
+// PipeByteGrant is settled as the carrier sends or drops its bytes.
+type PipeByteGrant struct {
+	Bytes    int
+	Complete func(sent, unused int)
+}
+
+// PipeByteMeter paces one direction of a managed PIPE. A zero TryPipeBytes
+// grant asks the caller to use a cancellable wait.
+type PipeByteMeter interface {
+	TryPipeBytes(maxBytes int) PipeByteGrant
+	ReservePipeBytes(ctx context.Context, maxBytes int) (PipeByteGrant, error)
+}
+
 // Forwarding resolves the source of an HTTP carrier behind trusted
 // intermediaries. A nil Forwarding takes the peer of each request.
 type Forwarding interface {
@@ -361,6 +382,10 @@ type LinkGrant struct {
 	Mode            string          // when set, the server chooses conn_mode
 	Lease           context.Context // ends managed links on listener revocation
 	Provider        int             // the provider's client; unused with ServerExit
+	// Ingress exposes the provider's live rate settings after LINK
+	// authentication. NPC applies them only on the relay path.
+	Ingress      func() (upload, download, client int64)
+	IngressScope uint64
 	// ServerExit makes the server the exit of the link (§9.1): the visitor
 	// asked for it and the tunnel allows it, or the tunnel's provider is the
 	// server itself.
@@ -424,6 +449,8 @@ type AuthFailure struct {
 
 // Hooks are what the entry calls in the bridge.
 type Hooks struct {
+	// Ingress returns the producer budgets visible to this authenticated NPC.
+	Ingress func(client int) []IngressBudget
 	// Online runs once a session is established; it returns promptly.
 	Online func(Session)
 	// Takeover runs when s replaces old, the same npc instance.

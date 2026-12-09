@@ -88,7 +88,8 @@ type LinkReply struct {
 	ConnMode   uint64
 	ServerExit bool
 	// NoRelay: the server refuses the link's PIPE; only a direct path works.
-	NoRelay bool
+	NoRelay                     bool
+	IngressScope, IngressClient uint64
 }
 
 // AppendLinkReply encodes the fields of a successful reply head.
@@ -106,6 +107,10 @@ func AppendLinkReply(r *LinkReply) []byte {
 	}
 	if r.NoRelay {
 		b = AppendUint(b, KeyNoRelay, 1)
+	}
+	if r.IngressScope != 0 {
+		b = AppendUint(b, KeyIngressScope, r.IngressScope)
+		b = AppendUint(b, KeyIngressClient, r.IngressClient)
 	}
 	return b
 }
@@ -125,6 +130,10 @@ func ParseLinkReply(fields []byte) (LinkReply, error) {
 			r.ServerExit = f.Value == 1
 		case KeyNoRelay:
 			r.NoRelay = f.Value == 1
+		case KeyIngressScope:
+			r.IngressScope = f.Value
+		case KeyIngressClient:
+			r.IngressClient = f.Value
 		}
 		return nil
 	})
@@ -208,10 +217,11 @@ func ParseLinkBody(fields []byte) (LinkBody, error) {
 
 // PathOpen is the OPEN_INFO of a PIPE or PUNCH stream (§9.2, §9.4).
 type PathOpen struct {
-	Op         Op
-	LinkID     uint64
-	Background bool
-	ServerAddr string
+	Op           Op
+	LinkID       uint64
+	Background   bool
+	ServerAddr   string
+	IngressScope uint64
 }
 
 // AppendPathOpen encodes o.
@@ -223,6 +233,9 @@ func AppendPathOpen(o *PathOpen) ([]byte, error) {
 	}
 	if o.ServerAddr != "" {
 		b = AppendBytes(b, KeyServerAddr, []byte(o.ServerAddr))
+	}
+	if o.IngressScope != 0 {
+		b = AppendUint(b, KeyIngressScope, o.IngressScope)
 	}
 	if len(b) > MaxOpenInfo {
 		return nil, ErrMalformed
@@ -241,6 +254,8 @@ func ParsePathOpen(op Op, fields []byte) (PathOpen, error) {
 			o.Background = f.Value == 1
 		case KeyServerAddr:
 			o.ServerAddr = string(f.Data)
+		case KeyIngressScope:
+			o.IngressScope = f.Value
 		}
 		return nil
 	})

@@ -20,6 +20,46 @@ import (
 	"github.com/djylb/nps/server/ports"
 )
 
+func TestTunnelRateOnlyEditKeepsListener(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db := file.New(dir)
+	client := model.NewClient("rate edit", false, false)
+	if err := db.NewClient(client); err != nil {
+		t.Fatal(err)
+	}
+	s := New(db, Config{CoreEntry: stubEntry{}, DisconnectTimeout: 30})
+	t.Cleanup(func() { _ = s.Close() })
+	task := &model.Tunnel{Id: db.NextTunnelID(), Client: client, Mode: "tcp", ServerIp: "127.0.0.1", Status: true,
+		Target: &model.Target{TargetStr: "127.0.0.1:1"}}
+	task.Port = s.GenerateTunnelPort(task)
+	if err := db.NewTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTunnel(task); err != nil {
+		t.Fatal(err)
+	}
+	listener, _ := s.tasks.Load(task.Id)
+	edited := task.Clone()
+	// Ordinary tunnel forms omit target_type. The store defaults it to all.
+	edited.TargetType = ""
+	edited.SetRateLimits(64, 128)
+	if err := s.ReplaceTunnel(task, edited, func() error { return db.UpdateTask(edited) }); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.tasks.Load(task.Id)
+	if got != listener {
+		t.Fatal("changing only the rates restarted the listener")
+	}
+	stored, _ := db.GetTask(task.Id)
+	disk := savedTunnel(t, db, task.Id)
+	if stored != task || task.UploadLimit != 64 || task.DownloadLimit != 128 || disk.UploadLimit != 64 || disk.DownloadLimit != 128 {
+		t.Fatalf("rate edit did not update the live task and the saved rates")
+	}
+}
+
 func TestEditTunnelListenerTransaction(t *testing.T) {
 	for _, test := range []struct {
 		name        string

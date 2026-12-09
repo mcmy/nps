@@ -111,6 +111,9 @@ func (s *clientSession) serveService(ctx context.Context, lc *linkConn, o *wire.
 		failLink(lc, o.WantReply, wire.CodeServiceUnavailable)
 		return
 	}
+	budgets, release := s.producer(ctx, o.IngressScope, 1, false)
+	defer release()
+	producer := relayProducer(budgets)
 	if !ackLink(lc, o) {
 		return
 	}
@@ -120,7 +123,10 @@ func (s *clientSession) serveService(ctx context.Context, lc *linkConn, o *wire.
 		return
 	}
 	if o.Op == wire.OpUDP {
+		producer.packets(c)
 		c = netx.NewFramedConn(c, netx.WithFramedDatagrams())
+	} else {
+		c = producer.stream(c, true)
 	}
 	if o.Source != nil {
 		c = sourceConn{Conn: c, remote: o.Source}

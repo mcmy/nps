@@ -490,6 +490,9 @@ func (s *Server) newMode(c *model.Tunnel) proxy.Service {
 	cfg := servercfg.Current()
 	allowLocalProxy := cfg.Feature.AllowLocalProxy
 	b := s.bridge
+	if mappings, err := c.PortMappings(); err == nil && len(mappings) > 0 {
+		return proxy.NewPortRange(b, c, mappings, allowLocalProxy)
+	}
 	switch c.Mode {
 	case "tcp":
 		service = proxy.NewTunnelModeServer(proxy.ProcessTunnel, b, c, allowLocalProxy)

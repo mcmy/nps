@@ -511,6 +511,10 @@
 		<zh-CN>连接方式</zh-CN>
 		<en-US>Connection mode</en-US>
 	</lang>
+	<lang id="word-clientlink-rate">
+		<zh-CN>中转双向合计上限（KiB/s）</zh-CN>
+		<en-US>Combined relay rate limit (KiB/s)</en-US>
+	</lang>
 	<lang id="word-clientlink-auto">
 		<zh-CN>自动</zh-CN>
 		<en-US>Automatic</en-US>
@@ -1455,6 +1459,14 @@
 	<lang id="word-downloadspeed">
 		<zh-CN>下行网速</zh-CN>
 		<en-US>Download Speed</en-US>
+	</lang>
+	<lang id="word-combinedratelimit">
+		<zh-CN>本条目双向合计上限（KiB/s）</zh-CN>
+		<en-US>Combined rate limit per entry (KiB/s)</en-US>
+	</lang>
+	<lang id="info-combinedratelimit">
+		<zh-CN>本条目的所有中转连接、上传和下载共用此上限。0 表示不限。</zh-CN>
+		<en-US>Shared by uploads and downloads across all relayed connections for this entry. 0 means unlimited.</en-US>
 	</lang>
 	<lang id="word-uploadlimit">
 		<zh-CN>上行限速</zh-CN>

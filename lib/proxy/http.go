@@ -153,7 +153,11 @@ func (s *TunnelModeServer) dialHTTPProxy(_ context.Context, req *httpproxy.Reque
 	if err != nil {
 		return nil, err
 	}
-	raw := conn.GetConn(target, link.Crypt, link.Compress, s.Task.Client.Rate, s.Bridge.LinkCert(), isLocal, s.Task.RateLimiter())
+	cert := s.Bridge.LinkCert()
+	if !s.Bridge.IsServer() {
+		return conn.NewFlowConn(conn.LinkConn(target, link.Crypt, link.Compress, cert, isLocal), s.Task.Flow, s.Task.Client.Flow), nil
+	}
+	raw := conn.GetConn(target, link.Crypt, link.Compress, s.Task.Client.Rate, cert, isLocal, s.Task.RateLimiter())
 	return conn.NewFlowConn(raw, s.Task.Flow, s.Task.Client.Flow), nil
 }
 

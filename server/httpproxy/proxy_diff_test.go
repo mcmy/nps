@@ -1219,7 +1219,9 @@ func TestDiffLimits(t *testing.T) {
 	if r := e.mustGet("rate.test", "/big", nil); r.StatusCode != 200 || len(r.body) != 96<<10 {
 		t.Fatalf("rate limited: %d %d", r.StatusCode, len(r.body))
 	}
-	if d := time.Since(start); d < time.Second {
+	// The initial two-second burst leaves about one second to pace.
+	// Allow one 20 ms byterate scheduling quantum at the boundary.
+	if d := time.Since(start); d < time.Second-20*time.Millisecond {
 		t.Fatalf("96 KiB at 32 KiB/s took %v", d)
 	}
 }

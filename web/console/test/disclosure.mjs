@@ -160,7 +160,7 @@ export async function verifyFormDisclosure(browser, panel) {
       await drawer.getByText(managed ? '客户端 A（监听端）' : 'Client A (listener)', { exact: true }).waitFor();
       await drawer.getByText(managed ? '客户端 B（目标端）' : 'Client B (destination)', { exact: true }).waitFor();
       await button(drawer, expand).click();
-      assert.equal(await drawer.locator('input[name="upload_limit"], input[name="download_limit"], input[name="link_rate_limit"]').count(), 0);
+      await drawer.getByLabel(managed ? '中转双向合计上限（KiB/s）' : 'Combined relay rate limit (KiB/s)').waitFor();
       await button(drawer, collapse).click();
       await button(drawer, cancel).click();
       await drawer.waitFor({ state: 'detached' });

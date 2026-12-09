@@ -24,13 +24,11 @@ var socks5UDPIdleTimeout = socks5.DefaultUDPIdleTimeout
 // socks5PacketConn applies the rate and source limits to the shared socket.
 func socks5PacketConn(bridge NetBridge, task *model.Tunnel, pc net.PacketConn) net.PacketConn {
 	var listener = pc
-	if task != nil && task.Client != nil {
+	if bridge.IsServer() && task != nil && task.Client != nil {
+		listener = &sourceFilterPacketConn{PacketConn: listener, bridge: bridge, task: task}
 		// Visitor datagrams over the task's rates are dropped rather than
 		// stalling the tunnels of every session.
-		listener = rate.NewVisitorPacketConn(listener, task.Client.Rate, task.RateLimiter())
-	}
-	if bridge.IsServer() {
-		listener = &sourceFilterPacketConn{PacketConn: listener, bridge: bridge, task: task}
+		listener = rate.NewVisitorIngress(listener, task.Client.Rate, task.RateLimiter())
 	}
 	return listener
 }
@@ -90,6 +88,7 @@ func (s *TunnelModeServer) dialSocks5Packet(_ context.Context, req *socks5.Reque
 	)
 	link.Option.Timeout = socks5UDPIdleTimeout
 	link.Option.Node = task.Route().Node
+	link.Option.IngressScope = task.IngressScope()
 
 	target, err := s.Bridge.Session(task.Client.Id).OpenLink(link, task.Id)
 	if err != nil {
@@ -99,8 +98,12 @@ func (s *TunnelModeServer) dialSocks5Packet(_ context.Context, req *socks5.Reque
 	// The packet conn owns the framed connection and closes it in Close.
 	//noinspection GoResourceLeak
 	flowConn := conn.NewFlowConn(timeoutConn, task.Flow, task.Client.Flow)
+	var payload net.Conn = netx.NewFramedConn(flowConn, netx.WithFramedDatagrams())
+	if s.Bridge.IsServer() {
+		payload = rate.NewBackendDatagramConn(payload, task.Client.Rate, task.RateLimiter())
+	}
 	return &socks5TunnelPacketConn{
-		framed: netx.NewFramedConn(flowConn, netx.WithFramedDatagrams()),
+		framed: payload,
 		wbuf:   make([]byte, 0, netx.MaxFramePayload),
 		rbuf:   make([]byte, netx.MaxFramePayload),
 	}, nil
@@ -129,7 +132,7 @@ func validateSocks5UDPTunnelTask(task *model.Tunnel) error {
 // the tunnel, one SOCKS5 datagram per frame. WriteTo and ReadFrom each run on
 // one goroutine, which own wbuf and rbuf.
 type socks5TunnelPacketConn struct {
-	framed *netx.FramedConn
+	framed net.Conn
 	wbuf   []byte
 	rbuf   []byte
 }

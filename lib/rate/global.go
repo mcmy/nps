@@ -1,11 +1,16 @@
 package rate
 
-import "github.com/djylb/byterate"
+import (
+	"github.com/djylb/byterate"
+	"sync"
+)
 
 // The server-wide limit and traffic, charged by every connection that
 // NewRateConn wraps, on top of the limit of the connection's client.
 var (
 	globalRate    byterate.Rate
+	globalLimitMu sync.Mutex
+	globalPackets packetGate
 	globalTraffic = new(byterate.Counter)
 	globalGroup   byterate.Group
 )
@@ -13,7 +18,18 @@ var (
 // SetGlobalLimit sets the limit of all forwarded traffic together, in bytes
 // per second; 0 or less means unlimited. It applies to open connections too.
 func SetGlobalLimit(limitBps int64) {
-	globalRate.Reset(max(limitBps, 0))
+	globalLimitMu.Lock()
+	defer globalLimitMu.Unlock()
+	old := globalRate.Limit()
+	if old == max(limitBps, 0) {
+		return
+	}
+	globalRate.Reset(limitBps)
+	globalPackets.reset(limitBps)
+	if (old > 0) != (limitBps > 0) {
+		l := activeLimiter(&globalRate)
+		globalGroup.SetLimiters(l, l)
+	}
 }
 
 // GlobalLimit returns the limit of all forwarded traffic in bytes per
@@ -48,7 +64,7 @@ func ResetGlobalTraffic() { SetGlobalTraffic(0, 0) }
 func RootGroup() *byterate.Group { return &globalGroup }
 
 func init() {
-	globalGroup.SetLimiters(&globalRate, &globalRate)
+	globalRate.SetFair(true)
 	// A new Counter counts nothing else yet: no overlap to refuse.
 	_ = globalGroup.SetTraffic(globalTraffic)
 	globalTraffic.SampleEverySecond()

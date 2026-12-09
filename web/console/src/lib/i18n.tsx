@@ -140,6 +140,8 @@ const english: Record<string, string> = {
   '自动': 'Automatic',
   '仅中转': 'Relay only',
   '仅直连': 'Direct only',
+  '本条目所有中转连接双向合计上限（KiB/s，0 不限）': 'Combined rate across this entry’s relayed connections (KiB/s, 0 unlimited)',
+  '中转双向合计上限（KiB/s）': 'Combined relay rate limit (KiB/s)',
   '当前访问 IP': 'Your current IP',
   '此代理未配置访问限制，任何能访问监听端口的人均可使用。': 'This proxy has no access restrictions. Anyone who can reach its listener can use it.',
   '排序方式': 'Sort by',

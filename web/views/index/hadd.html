@@ -421,6 +421,13 @@
                             </div>
                             {{end}}
                             {{if eq true .allow_rate_limit}}
+                            <div class="form-group" id="combined_rate_limit">
+                                <label class="control-label font-bold" for="combined_rate_limit_input" langtag="word-combinedratelimit"></label>
+                                <div class="col-sm-12">
+                                    <input class="form-control" id="combined_rate_limit_input" name="combined_rate_limit" type="number" min="0" step="1" value="0">
+                                    <small class="text-muted" langtag="info-combinedratelimit"></small>
+                                </div>
+                            </div>
                             <div class="form-group" id="upload_limit">
                                 <label class="control-label font-bold" for="upload_limit_input" langtag="word-uploadlimit"></label>
                                 <div class="col-sm-12">

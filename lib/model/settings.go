@@ -43,6 +43,7 @@ type EntrySetting struct {
 
 // Settings shared by tunnels and hosts.
 var entrySettings = []EntrySetting{
+	{Field: "CombinedRateLimit", Form: "combined_rate_limit", Conf: "combined_rate_limit", Min0: true, Custom: true},
 	{Field: "Target.TargetStr", Form: "target", Conf: "target_addr", ConfList: true, Custom: true},
 	{Field: "Target.ProxyProtocol", Form: "proxy_protocol", Conf: "proxy_protocol", Custom: true},
 	{Field: "Target.LocalProxy", Form: "local_proxy", Custom: true},
@@ -84,6 +85,7 @@ var TunnelSettings = append([]EntrySetting{
 	{Field: "LinkTargetPort", Form: "link_target_port"},
 	{Field: "LinkProtocol", Form: "link_protocol"},
 	{Field: "LinkMode", Form: "link_mode"},
+	{Field: "LinkRateLimit", Form: "link_rate_limit", Min0: true, Custom: true},
 	// Only UDP tunnels use it, so hosts have no such setting.
 	{Field: "Target.ProxyProtocolEach", Form: "proxy_protocol_each", Conf: "proxy_protocol_each", Custom: true},
 }, entrySettings...)
