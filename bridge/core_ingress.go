@@ -21,6 +21,9 @@ func (s *Bridge) coreIngress(client int) []coreapi.IngressBudget {
 		add(1, c.Rate.Limit())
 	}
 	s.store.RangeClientTunnels(client, func(t *model.Tunnel) bool {
+		if t.View().Mode == model.ModeClientLink {
+			return true // Managed links publish budgets to the two lease sessions.
+		}
 		_, down := t.ConfiguredRateBytes()
 		add(t.IngressScope(), down)
 		return true

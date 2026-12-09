@@ -24,6 +24,9 @@ func (a *Acceptor) kickIngressVisitors(provider int) {
 		if l.grant.Provider == provider && l.grant.Ingress != nil {
 			visitors[l.visitor] = true
 		}
+		if l.grant.Origin != nil && l.visitor == provider && l.grant.Ingress != nil {
+			visitors[l.grant.Provider] = true
+		}
 	}
 	a.linkMu.Unlock()
 	for visitor := range visitors {
@@ -39,24 +42,37 @@ func (a *Acceptor) kickIngress(client int) {
 	}
 }
 
-// peerIngress adds only policies the authenticated visitor has a live grant
-// for. A tunnel and client exposed by several grants use the same bucket.
+// peerIngress adds policies for a live grant. A managed rule shares its
+// settings only with the two authenticated sessions of the lease.
 func (a *Acceptor) peerIngress(s *serverSession, rules []wire.IngressBudget) []wire.IngressBudget {
 	a.linkMu.Lock()
-	var grants []*coreapi.LinkGrant
+	var visitor, provider []*coreapi.LinkGrant
 	for _, l := range a.links {
-		if l.visitor == s.ClientID() && l.grant.Ingress != nil {
-			grants = append(grants, l.grant)
+		g := l.grant
+		if g.Ingress == nil {
+			continue
+		}
+		if g.Origin == s || g.Origin == nil && l.visitor == s.ClientID() {
+			visitor = append(visitor, g)
+		}
+		if g.ProviderSession == s {
+			provider = append(provider, g)
 		}
 	}
 	a.linkMu.Unlock()
-	for _, g := range grants {
+	for _, g := range visitor {
 		up, _, client := g.Ingress()
 		if up > 0 && g.IngressScope > 1 {
 			rules = append(rules, wire.IngressBudget{Scope: g.IngressScope | wire.IngressUpload, BPS: up})
 		}
 		if client > 0 {
 			rules = append(rules, wire.IngressBudget{Scope: peerClientScope(g.Provider), BPS: client})
+		}
+	}
+	for _, g := range provider {
+		_, down, _ := g.Ingress()
+		if down > 0 {
+			rules = append(rules, wire.IngressBudget{Scope: g.IngressScope, BPS: down})
 		}
 	}
 	slices.SortFunc(rules, func(a, b wire.IngressBudget) int { return cmp.Compare(a.Scope, b.Scope) })

@@ -202,6 +202,9 @@ func (a *Acceptor) dropLink(l *peerLink) {
 	a.endUsage(l.id)
 	if l.grant.Ingress != nil {
 		a.kickIngress(l.visitor)
+		if l.grant.ProviderSession != nil {
+			a.kickIngress(l.grant.Provider)
+		}
 	}
 }
 
@@ -368,12 +371,17 @@ func (s *serverSession) serveLinkOpen(ctx context.Context, lc *linkConn, fields 
 }
 
 func (s *serverSession) linkIngress(l *peerLink, reply *wire.LinkReply) {
-	if l.grant.Ingress == nil || !s.t.hello.HasCap(wire.CapIngress) {
+	if l.grant.Ingress == nil {
 		return
 	}
-	reply.IngressScope = l.grant.IngressScope
-	reply.IngressClient = peerClientScope(l.grant.Provider)
-	s.kick()
+	if s.t.hello.HasCap(wire.CapIngress) {
+		reply.IngressScope = l.grant.IngressScope
+		reply.IngressClient = peerClientScope(l.grant.Provider)
+		s.kick()
+	}
+	if l.grant.ProviderSession != nil && l.provider.t.hello.HasCap(wire.CapIngress) {
+		l.provider.kick()
+	}
 }
 
 // watchRelay keeps a visitor's LINK stream that asked for it and sends a
@@ -604,7 +612,7 @@ func (s *serverSession) servePath(ctx context.Context, lc *linkConn, op wire.Op,
 		return
 	}
 	path := wire.PathOpen{Op: op, LinkID: l.id, Background: o.Background}
-	if op == wire.OpPipe && l.provider.t.hello.HasCap(wire.CapIngress) {
+	if op == wire.OpPipe && l.grant.Ingress != nil && l.provider.t.hello.HasCap(wire.CapIngress) {
 		path.IngressScope = l.grant.IngressScope
 	}
 	info, _ := wire.AppendPathOpen(&path)

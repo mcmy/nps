@@ -258,12 +258,21 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 		return nil, coreapi.LinkNotAllowed()
 	}
 	t, a, b := l.task, l.task.Client, l.targetClient
+	var ingress func() (int64, int64, int64)
+	if t.LinkMode != "direct" {
+		ingress = func() (int64, int64, int64) {
+			up, down := t.ConfiguredRateBytes()
+			shared, source := t.ClientLinkRate().Limit(), a.Rate.Limit()
+			return positiveMin(up, shared, source), positiveMin(down, shared, source), b.Rate.Limit()
+		}
+	}
 	flows := []*model.Flow{t.Flow, a.Flow, b.Flow}
 	relayAllowed := func() bool {
 		return t.LinkMode != "direct" && !flowTraffic(t.Flow) && !flowTraffic(a.Flow) && !flowTraffic(b.Flow)
 	}
 	return &coreapi.LinkGrant{
 		Tunnel: t.Id, Origin: l.source, Provider: b.Id, ProviderSession: l.target, Lease: l.ctx, Mode: t.LinkMode,
+		Ingress: ingress, IngressScope: t.IngressScope(),
 		Policy:       coreapi.LinkPolicy{Targets: []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(t.LinkTargetPort))}, TargetType: t.LinkProtocol},
 		Valid:        func() bool { return valid() && !flowExpired(t.Flow) && !flowExpired(a.Flow) && !flowExpired(b.Flow) },
 		RelayAllowed: relayAllowed,
@@ -293,4 +302,14 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 		},
 		AddDirect: func(in, out uint64) { t.Flow.AddDirect(clampInt64(in), clampInt64(out)) },
 	}, nil
+}
+
+func positiveMin(values ...int64) int64 {
+	var smallest int64
+	for _, v := range values {
+		if v > 0 && (smallest == 0 || v < smallest) {
+			smallest = v
+		}
+	}
+	return smallest
 }
