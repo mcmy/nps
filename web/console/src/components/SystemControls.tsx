@@ -30,7 +30,7 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     value.globalIpListPriority || 0, value.globalMaxConn || 0, value.globalRateLimit || 0, value.globalBlackIpList || '', value.globalWhiteIpList || '',
   ].map(String));
   const dirty = !!data && signature(data) !== baseline;
-  useDraft(dirty);
+  useDraft(dirty, busy);
   useSaveShortcut(() => globalForm.current?.requestSubmit(), !!data && !busy && !confirm && actions.has('global:save'));
   async function load(preserve = false) {
     const next = await pageData(discovery, 'global/index');

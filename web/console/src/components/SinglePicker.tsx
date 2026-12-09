@@ -116,6 +116,7 @@ export default function SinglePicker({
   });
 
   function choose(option: PickerOption) {
+    if (trigger.current?.matches(':disabled')) return;
     toggle(false, true);
     if (required && !option.value) setInvalid(true);
     else setInvalid(false);

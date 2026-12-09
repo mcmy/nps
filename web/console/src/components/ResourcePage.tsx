@@ -423,6 +423,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           const peer = peers.indexOf(item);
           const dragged = dragID ? peers.findIndex(row => row.id === dragID) : -1;
           const routeLink = site && siteURL(site, item.scheme, network, item.location);
+          const tunnelLink = spec.resource === 'tunnels' && tunnelTestURL(item, network.ip);
           const expanded = expandedClients.has(item.id);
           return <Fragment key={item.mode === 'service' ? `${item.client_id}/${item.service_kind}/${item.service_name}` : item.id}><tr id={`resource-${item.id}`} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined} tabIndex={-1}
             onDragOver={peer >= 0 ? event => {
@@ -480,8 +481,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           {copy('复制入口地址', ['tcp', 'udp'].includes(item.mode) && tunnelAddress(item, network.ip))}
           {copy('复制目标', item.target)}{copy('复制识别密钥', item.mode === 'secret' && item.password)}
           {copy('复制验证密钥', !item.client?.no_store && item.client?.verify_key)}
-          {item.mode === 'tcp' && item.run_status && tunnelTestURL(item, network.ip) &&
-            <a className="btn" href={tunnelTestURL(item, network.ip)} target="_blank" rel="noreferrer">{t('打开 TCP 入口')}</a>}
+          {tunnelLink && <a className="btn" href={tunnelLink} target="_blank" rel="noreferrer">{t('打开 TCP 入口')}</a>}
         </>}
         {has('ping') && item.is_connect && resourceID(item) > 0 && <button className="btn" title={t('测试延迟')} aria-label={t('测试延迟')} disabled={pingResults[resourceID(item)] === '…'} onClick={() => void ping(item)}>
           <Activity />{pingResults[resourceID(item)] || ''}</button>}
@@ -841,10 +841,10 @@ function siteKey(row: AnyRecord) {
   return String(row.host || '').trim().toLowerCase().replace(/\.$/, '');
 }
 
-function tunnelAddress(item: AnyRecord, serverIP = '') {
+function tunnelAddress(item: AnyRecord, serverIP = '', port = item.port) {
   const ip = item.server_ip && !['0.0.0.0', '::'].includes(item.server_ip) ? String(item.server_ip) : serverIP;
   const host = ip.includes(':') && !ip.startsWith('[') ? `[${ip}]` : ip;
-  return host ? `${host}:${item.port}` : item.port;
+  return host ? `${host}:${port}` : port;
 }
 
 function routeSamplePath(location = '/') {
@@ -884,7 +884,10 @@ function adaptLegacyItem(resource: string, item: AnyRecord) {
   result.time_remain = expiry ? Math.ceil((expiry.getTime() - Date.now()) / 1000) : null;
   result.now_rate_total_bps = 8 * (Number(result.upload_rate || 0) + Number(result.download_rate || 0));
   result.total_now_rate_total_bps = result.now_rate_total_bps;
-  if (resource === 'tunnels' && result.ports) result.port = result.ports;
+  if (resource === 'tunnels') {
+    result.listener_port = result.port;
+    if (result.ports) result.port = result.ports;
+  }
   return result;
 }
 
@@ -958,9 +961,12 @@ function readPage(query: URLSearchParams) {
 }
 
 function tunnelTestURL(item: AnyRecord, server = '') {
-  if (!Number.isInteger(Number(item.port)) || Number(item.port) <= 0 || Number(item.port) > 65535) return '';
+  const port = Number(item.listener_port);
+  if (item.mode !== 'tcp' || !item.run_status || !Number.isInteger(port) || port <= 0 || port > 65535) return '';
+  // Match the legacy online TCP link, with the listening-only HTTP fallback.
+  const scheme = item.client_connected && !item.is_http ? 'https' : 'http';
   try {
-    const url = new URL('http://' + tunnelAddress(item, server || location.hostname));
+    const url = new URL(`${scheme}://${tunnelAddress(item, server || location.hostname, port)}`);
     return url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash ? url.href : '';
   } catch { return ''; }
 }

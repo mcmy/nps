@@ -112,6 +112,7 @@ export async function submitLogin(lastAttempt: { current: number }, challenge: {
   let bits = registering ? 0 : challenge.current || (meta.pow_enable || captcha && !answer && totp ? Number(meta.pow_bits) : 0);
   const endpoint = registering ? discovery.routes.register : discovery.routes.session;
   let nonce = meta.login_nonce;
+  let retried = false;
   for (;;) {
     if (!registering) {
       const wait = Number(meta.login_delay) - (Date.now() - lastAttempt.current);
@@ -129,13 +130,18 @@ export async function submitLogin(lastAttempt: { current: number }, challenge: {
     const response = await consoleFetch(endpoint, { method: 'POST', credentials: 'same-origin', body: form });
     const result = await response.json();
     if (response.ok && result.status === 1) return;
-    if (result.bits && !bits && result.nonce && (!captcha || answer)) {
-      nonce = result.nonce;
-      bits = Number(result.bits);
-      // The server consumes a verified captcha before requesting proof of work.
-      // Fetch a fresh captcha through the form on the next submission.
-      if (!captcha) continue;
-      challenge.current = bits;
+    const nextBits = result.bits;
+    if (!registering && result.status === 0 && typeof result.nonce === 'string' && result.nonce &&
+      Number.isInteger(nextBits) && nextBits >= 1 && nextBits <= 256) {
+      challenge.current = nextBits;
+      // The server may have consumed the captcha. The form gets a new one
+      // before the next submission, which will use this challenge's bits.
+      if (!captcha && !retried && bits !== nextBits) {
+        retried = true;
+        nonce = result.nonce;
+        bits = nextBits;
+        continue;
+      }
     }
     throw new Error(result.msg || response.statusText || '登录失败');
   }

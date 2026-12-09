@@ -725,6 +725,7 @@ label.field :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
 .drawer-foot { flex-wrap: wrap; }
 .drawer-body { overscroll-behavior: contain; min-height: 0; }
 .resource-form > .tabs { position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.editor-fields { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .resource-form .mode-field > span { display: block; font-size: 12px; font-weight: 650; margin-bottom: 7px; }
 body:has(.drawer-backdrop) .toast-region { left: 18px; right: auto; }
 @media (max-width: 1180px) {

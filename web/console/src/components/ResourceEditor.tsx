@@ -29,6 +29,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const { t } = useI18n();
   const formID = useId();
   const formRef = useRef<HTMLFormElement>(null);
+  const pending = useRef(false);
   const [baseline, setBaseline] = useState('');
   const [warning, setWarning] = useState('');
   const [fieldError, setFieldError] = useState<{ name: string; message: string }>();
@@ -121,7 +122,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!values || busy || savedID || warning || unsupportedMode) return;
+    if (!values || busy || pending.current || savedID || warning || unsupportedMode) return;
+    pending.current = true;
     setFieldError(undefined);
     setBusy(true);
     try {
@@ -170,6 +172,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       if (field) {
         const group = field.closest<HTMLElement>('[data-editor-group]')?.dataset.editorGroup;
         flushSync(() => {
+          setBusy(false);
           if (group) setGroup(group);
           setFieldError({ name, message });
         });
@@ -177,7 +180,22 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         field.focus();
       } else notify(message, 'error');
     }
-    finally { setBusy(false); }
+    finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function readCertificateFile(name: string, file: File) {
+    if (busy || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try { set(name, await file.text()); }
+    catch (error) { notify((error as Error).message, 'error'); }
+    finally {
+      pending.current = false;
+      setBusy(false);
+    }
   }
 
   async function refreshPreview() {
@@ -280,7 +298,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           const file = event.dataTransfer.files[0];
           if (!file) return;
           event.preventDefault();
-          void file.text().then(text => set(name, text)).catch(error => notify(error.message, 'error'));
+          void readCertificateFile(name, file);
         } : undefined} />
         : <input name={name} aria-invalid={!!error || undefined} aria-describedby={errorID} required={field.required} value={value} type={field.secret ? 'password' : field.numeric ? 'number' : name === 'time_limit' ? 'datetime-local' : 'text'}
           step={name === 'time_limit' ? 1 : undefined}
@@ -303,10 +321,11 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       {savedID ? moves > 0 && actions.has('hosts:move') && <button className="btn primary" disabled={busy} onClick={() => void moveSavedRoute()}>{t('前移到冲突规则之前')}</button>
         : !warning && <button className="btn primary" form={formID} type="submit" disabled={busy || !values || unsupportedMode}>{t(busy ? '保存中…' : '保存')}</button>}
     </>}>
-    {warning ? <p className="save-warning" role="alert">{t(warning)}</p> : savedID ? preview && <RoutePreview preview={preview} /> : !values ? <p role="status">{t('载入中')}</p> : <form ref={formRef} id={formID} className={`resource-form ${expandAll ? 'expanded' : ''}`} onSubmit={submit} onInvalidCapture={event => {
+    {warning ? <p className="save-warning" role="alert">{t(warning)}</p> : savedID ? preview && <RoutePreview preview={preview} /> : !values ? <p role="status">{t('载入中')}</p> : <form ref={formRef} id={formID} onSubmit={submit} onInvalidCapture={event => {
       const invalid = (event.target as HTMLElement).closest<HTMLElement>('[data-editor-group]')?.dataset.editorGroup;
       if (!expandAll && invalid && invalid !== activeGroup) flushSync(() => setGroup(invalid));
     }}>
+      <fieldset className={`editor-fields resource-form ${expandAll ? 'expanded' : ''}`} disabled={busy} aria-busy={busy}>
       {groupNames.length > 1 && <button type="button" className="btn" onClick={() => setExpandAll(value => !value)}>
         {t(expandAll ? '折叠全部' : '展开全部')}
       </button>}
@@ -348,6 +367,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         <button type="button" className="btn" disabled={busy} onClick={reuseCertificate}>{t('复用证书')}</button>
       </div>}
       </div>)}
+      </fieldset>
     </form>}
   </Drawer>;
 }

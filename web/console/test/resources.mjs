@@ -82,9 +82,23 @@ export async function verifyResources(browser, panel) {
   await page.getByRole('button', { name: '关闭', exact: true }).last().click();
 
   await page.getByRole('row').filter({ hasText: remark }).getByRole('button', { name: '编辑' }).click();
-  await page.locator('input[name=remark]').fill(remark + '-edited');
+  const editingRemark = page.locator('input[name=remark]');
+  await editingRemark.fill(remark + '-edited');
+  const editURL = panel + '/api/v1/client/edit';
+  let releaseEdit;
+  const editHeld = new Promise(resolve => { releaseEdit = resolve; });
+  await page.route(editURL, async route => {
+    const response = await route.fetch();
+    await editHeld;
+    await route.fulfill({ response });
+  }, { times: 1 });
   saved = page.waitForResponse(response => response.url().endsWith('/client/edit'));
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  try {
+    await editingRemark.press('Control+Enter');
+    await page.waitForFunction(() => document.querySelector('.drawer input[name=remark]')?.matches(':disabled'));
+    await page.keyboard.type('typing while saving');
+    assert.equal(await editingRemark.inputValue(), remark + '-edited');
+  } finally { releaseEdit(); }
   assert.equal((await (await saved).json()).status, 1);
   const clientRow = page.locator(`#resource-${client.id}`).filter({ hasText: remark + '-edited' });
   await clientRow.waitFor();

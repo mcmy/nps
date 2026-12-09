@@ -112,7 +112,7 @@ function LaunchForm({ core, data, save, notify }: {
     catch (error) { notify((error as Error).message, 'error'); }
   }
 
-  return <div className="launch-editor">
+  return <fieldset className="editor-fields launch-editor" disabled={saving} aria-busy={saving}>
     <div className="form-grid">
       <Select label={t('运行方式')} name="run" value={form.run} choices={['temp', 'service', 'docker']} change={value => change('run', value)} />
       <Select label={t('运行平台')} name="os" value={form.os} choices={['linux', 'macos', 'cmd', 'powershell']} change={value => setForm(previous => ({
@@ -218,10 +218,10 @@ function LaunchForm({ core, data, save, notify }: {
         <button className="btn" type="button" onClick={() => void copy(output[tab])}>{t('复制')}</button>
         <button className="btn" type="button" onClick={() => setForm(core.defaultForm(context))}>{t('恢复默认')}</button>
         {save && <button className="btn primary" type="button" disabled={saving || errors.length > 0}
-          onClick={() => void saveForm()}>{t('保存')}</button>}
+          onClick={() => void saveForm()}>{t(saving ? '保存中…' : '保存')}</button>}
       </div>
     </div>
-  </div>;
+  </fieldset>;
 }
 
 function Select({ label, name, value, choices, labels = {}, change }: { label: string; name?: string; value: string; choices: string[]; labels?: Record<string, string>; change: (value: string) => void }) {
