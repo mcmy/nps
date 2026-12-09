@@ -33,6 +33,7 @@ function AppContent() {
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
+  const wasMobileOpen = useRef(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => typeof localStorage !== 'undefined' && localStorage.getItem('nps-theme') === 'dark' ? 'dark' : 'light');
@@ -51,7 +52,14 @@ function AppContent() {
   }, [selectPage]);
   useEffect(() => { window.scrollTo(0, 0); }, [page, showInstall]);
   useLayoutEffect(() => {
-    if (!mobileOpen || !main.current) return;
+    if (!mobileOpen) {
+      if (!wasMobileOpen.current) return;
+      wasMobileOpen.current = false;
+      const frame = window.requestAnimationFrame(() => menuTrigger.current?.focus({ preventScroll: true }));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (!main.current) return;
+    wasMobileOpen.current = true;
     const background = main.current;
     const compact = window.matchMedia('(max-width: 820px)');
     const resize = () => { if (!compact.matches) setMobileOpen(false); };
@@ -59,14 +67,20 @@ function AppContent() {
       if (event.key === 'Escape') setMobileOpen(false);
     };
     background.inert = true;
-    sidebar.current?.querySelector<HTMLElement>('.nav-item.active, .nav-item')?.focus();
+    // Wait for the sidebar's visibility and the main area's inert state to take effect.
+    const frame = window.requestAnimationFrame(() => {
+      const nav = sidebar.current;
+      if (nav?.contains(document.activeElement)) return;
+      (nav?.querySelector<HTMLElement>('.nav-item.active') ??
+        nav?.querySelector<HTMLElement>('.nav-item'))?.focus({ preventScroll: true });
+    });
     compact.addEventListener('change', resize);
     window.addEventListener('keydown', onKey);
     return () => {
+      window.cancelAnimationFrame(frame);
       background.inert = false;
       compact.removeEventListener('change', resize);
       window.removeEventListener('keydown', onKey);
-      menuTrigger.current?.focus({ preventScroll: true });
     };
   }, [mobileOpen]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('nps-theme', theme); document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#10171a' : '#f3f6f8'); }, [theme]);

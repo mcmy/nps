@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Download, FileUp, Upload, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { actionRequest, pageData } from '../lib/api';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
 import { copyText } from '../lib/clipboard';
@@ -15,6 +15,8 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
   const [data, setData] = useState<AnyRecord>();
   const [file, setFile] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const importFinished = useRef(false);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [confirm, setConfirm] = useState<{ label: string; message: string; run: () => Promise<unknown>; refresh?: boolean }>();
@@ -24,6 +26,12 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     setData(await pageData(discovery, 'global/index'));
   }
   useEffect(() => { void load().catch(error => notify(error.message, 'error')); }, [discovery, notify]);
+  useLayoutEffect(() => {
+    if (busy || confirm || !importFinished.current) return;
+    importFinished.current = false;
+    // The dialog is gone and both controls now reflect the completed import.
+    (file ? importButton.current : fileInput.current)?.focus({ preventScroll: true });
+  }, [busy, confirm, file]);
   if (!data) return <p role="status">{t('载入中')}</p>;
   const change = (key: string, value: string) => setData(previous => ({ ...previous, [key]: value }));
   async function run(operation: () => Promise<unknown>, refresh = true) {
@@ -59,6 +67,12 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     } catch (error) { setTransferResult({ message: (error as Error).message, error: true }); }
     finally { setExporting(false); }
   }
+  const exportLink = exportConfig && <a className="btn" href={exportConfig.path} aria-disabled={exporting} aria-busy={exporting}
+    onClick={event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void downloadConfig();
+    }}><Download />{t(exporting ? '正在导出…' : '导出配置')}</a>;
   return <div className="page-enter">
     <header className="page-header"><h1>{t('全局设置')}</h1></header>
     <form className="panel editor-group" onSubmit={event => {
@@ -98,16 +112,8 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
       </div>)}
     </section>}
     {(actions.has('global:import') || exportConfig) && <section className="panel editor-group config-transfer">
-      <header>
-        <h2>{t('导入和导出')}</h2>
-        {exportConfig && <a className="btn" href={exportConfig.path} aria-disabled={exporting} aria-busy={exporting}
-          onClick={event => {
-            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            void downloadConfig();
-          }}><Download />{t(exporting ? '正在导出…' : '导出配置')}</a>}
-      </header>
-      {actions.has('global:import') && <form className="config-import" onSubmit={event => {
+      <h2>{t('导入和导出')}</h2>
+      {actions.has('global:import') ? <form className="config-import" onSubmit={event => {
         event.preventDefault();
         if (!file || busy) return;
         setConfirm({ label: t('导入配置'), message: t('将从“{file}”添加配置条目。').replace('{file}', () => file.name), refresh: false,
@@ -118,6 +124,7 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
               clearFile();
               setTransferResult({ message: result.msg });
             } catch (error) { setTransferResult({ message: (error as Error).message, error: true }); }
+            finally { importFinished.current = true; }
           } });
       }}>
         <div className="file-selection">
@@ -130,8 +137,9 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
           {file && <button type="button" className="icon-btn" aria-label={t('清除所选文件')} title={t('清除所选文件')}
             disabled={busy} onClick={() => { clearFile(); setTransferResult(undefined); fileInput.current?.focus(); }}><X /></button>}
         </div>
-        <button type="submit" className="btn primary" disabled={!file || busy}><Upload />{t(busy ? '处理中…' : '导入配置')}</button>
-      </form>}
+        <button ref={importButton} type="submit" className="btn primary" disabled={!file || busy}><Upload />{t(busy ? '处理中…' : '导入配置')}</button>
+        {exportLink}
+      </form> : exportLink}
       <div role="status">{transferResult && <p className={`transfer-feedback ${transferResult.error ? 'error' : ''}`}>
         {transferResult.error ? <AlertCircle /> : <CheckCircle2 />}{transferResult.message}
       </p>}</div>

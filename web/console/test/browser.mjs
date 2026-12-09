@@ -12,6 +12,7 @@ import { verifyPasskeys } from './passkey.mjs';
 import { verifyLegacy, verifyTunnelModes, verifyResources } from './resources.mjs';
 import { verifyModernReview } from './review.mjs';
 import { verifyLocalProxy } from './local-proxy.mjs';
+import { verifyKeyboardFocus } from './focus.mjs';
 
 const binary = process.argv[2];
 const localProxyOnly = process.argv[3] === '--local-proxy';
@@ -80,6 +81,7 @@ async function verifyConsoles(browser, switchMode) {
   const resources = await verifyResources(browser, panel);
   await verifyTunnelModes(browser, panel, resources.clientID);
   await verifyModernReview(browser, panel);
+  await verifyKeyboardFocus(browser, panel);
   await verifyPasskeys(browser, panel, switchMode, async (request, password) => {
     await writeFile(config, settings('modern', password), { mode: 0o600 });
     const response = await request.post(panel + '/api/v1/global/reload');

@@ -598,6 +598,8 @@ label.field :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: 1ms !important; }
+  /* Inherited visibility must change immediately so the navigation can receive focus. */
+  .sidebar, .sidebar * { transition-property: none; }
 }
 
 /* Security key management */
@@ -665,7 +667,7 @@ label.field :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
 .passkey-login { width: 100%; margin-top: 0.75rem; }
 
 .editor-group { padding: 1rem; margin: 0.8rem 0; }
-.editor-group > h2, .config-transfer h2 { margin: 0 0 12px; font-size: 16px; }
+.editor-group > h2 { margin: 0 0 12px; font-size: 16px; }
 .editor-group > summary { font-weight: 650; cursor: pointer; padding: 0.35rem 0; }
 .editor-group .form-grid { margin: 0.7rem 0; }
 .console-output { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.75rem; background: var(--surface-2); border-radius: 6px; }
@@ -675,9 +677,7 @@ label.field :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
 .geo-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
 .geo-setting + .geo-setting { border-top: 1px solid var(--line); }
 .geo-setting span { margin-inline-start: 8px; color: var(--muted); }
-.config-transfer header, .config-import, .file-selection { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.config-transfer header { justify-content: space-between; }
-.config-transfer h2 { margin: 0; }
+.config-import, .file-selection { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .config-import { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
 .file-selection { flex: 1 1 240px; min-width: 0; gap: 8px; background: var(--surface-2); padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); }
 .file-picker { position: relative; overflow: hidden; flex: none; }
@@ -735,6 +735,7 @@ body:has(.drawer-backdrop) .toast-region { left: 18px; right: auto; }
 .security-guide li { display: list-item; padding-inline-start: 4px; }
 
 @media (max-width: 600px) {
+  .config-import .file-selection { flex-basis: 100%; }
   .route-match-results .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .route-match-results .detail-grid > div { min-height: 56px; }
   .route-match-results .detail-grid > div:nth-child(odd) { border-right: 1px solid var(--line); }
