@@ -54,7 +54,8 @@ func TestManagedClientLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	punch := &managedTestPunch{tls: identity.TLSCert()}
-	s := New(db, Config{CoreEntry: managedTestEntry{Entry: realEntry(t, db), punch: punch}, Identity: identity, Transports: bridge.Transports{TCP: true}})
+	var producerOnly atomic.Bool
+	s := New(db, Config{CoreEntry: managedTestEntry{Entry: realEntry(t, db), punch: punch, producerOnly: &producerOnly}, Identity: identity, Transports: bridge.Transports{TCP: true}})
 	t.Cleanup(func() { _ = s.Close() })
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -209,6 +210,52 @@ func TestManagedClientLink(t *testing.T) {
 		}
 	})
 
+	t.Run("both NPCs pace relay writes", func(t *testing.T) {
+		producerOnly.Store(true)
+		defer producerOnly.Store(false)
+		for _, step := range []struct {
+			name         string
+			upload, down int
+		}{{"source", 8, 0}, {"target", 0, 8}} {
+			t.Run(step.name, func(t *testing.T) {
+				task := next.Clone()
+				task.Id, task.Port = db.NextTunnelID(), freePort(t)
+				task.SetRateLimits(step.upload, step.down)
+				if err := db.NewTask(task); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.AddTunnel(task); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.DeleteTunnel(task.Id) }()
+				waitManaged(t, func() bool { return s.TunnelRunning(task.Id) })
+
+				c := managedRoundTrip(t, "tcp", net.JoinHostPort(task.ServerIp, strconv.Itoa(task.Port)))
+				defer c.Close()
+				payload := bytes.Repeat([]byte{0xaa}, 16<<10)
+				got := make([]byte, len(payload))
+				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+				if _, err := c.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				_ = c.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+				n, err := io.ReadFull(c, got)
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("NPC budget did not delay the relay: %d bytes, %v", n, err)
+				}
+				cleared := task.Clone()
+				cleared.SetRateLimits(0, 0)
+				if err := s.ReplaceTunnel(task, cleared, func() error { return db.UpdateTask(cleared) }); err != nil {
+					t.Fatal(err)
+				}
+				_ = c.SetReadDeadline(time.Now().Add(time.Second))
+				if _, err := io.ReadFull(c, got[n:]); err != nil || !bytes.Equal(got, payload) {
+					t.Fatalf("cleared NPC budget did not unblock the active relay: %v", err)
+				}
+			})
+		}
+	})
+
 	t.Run("loop and rollback", func(t *testing.T) {
 		probe := next.Clone()
 		probe.LinkTargetPort = probe.Port
@@ -334,29 +381,36 @@ func TestManagedClientLink(t *testing.T) {
 
 		auto := direct.Clone()
 		auto.LinkMode = "auto"
+		auto.SetClientLinkRate(16)
+		punch.enabled.Store(false)
 		if err := s.ReplaceTunnel(direct, auto, func() error { return db.UpdateTask(auto) }); err != nil {
 			t.Fatal(err)
 		}
 		waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
 		before = auto.Flow.Values()
-		managedRoundTrip(t, "tcp", addr)
-		waitManaged(t, func() bool {
-			return auto.Flow.Values().Used > before.Used && auto.Flow.Values().DirectIn > before.DirectIn
-		})
-		before = auto.Flow.Values()
 		c := managedRoundTrip(t, "tcp", addr)
 		defer c.Close()
-		payload := strings.Repeat("A", 8<<10)
+		payload := strings.Repeat("A", 96<<10)
 		got := make([]byte, len(payload))
+		_ = c.SetDeadline(time.Now().Add(12 * time.Second))
+		written := make(chan error, 1)
+		go func() { _, err := io.WriteString(c, payload); written <- err }()
+		_ = c.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		n, err := io.ReadFull(c, got)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("automatic link did not start on limited relay: %d bytes, %v", n, err)
+		}
+		punch.enabled.Store(true)
+		_ = c.SetReadDeadline(time.Now().Add(6 * time.Second))
+		if _, err := io.ReadFull(c, got[n:]); err != nil || string(got) != payload {
+			t.Fatalf("automatic path did not finish transfer after switching: %v", err)
+		}
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
 		waitManaged(t, func() bool {
-			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-			if _, err := io.WriteString(c, payload); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := io.ReadFull(c, got); err != nil || string(got) != payload {
-				t.Fatalf("automatic path payload: %v", err)
-			}
-			return auto.Flow.Values().DirectIn >= before.DirectIn+int64(len(payload))
+			v := auto.Flow.Values()
+			return v.Used > before.Used && v.DirectIn > before.DirectIn
 		})
 	})
 }
@@ -366,10 +420,24 @@ func TestManagedClientLink(t *testing.T) {
 // NAT discovery and the test machine's interfaces.
 type managedTestEntry struct {
 	coreapi.Entry
-	punch *managedTestPunch
+	punch        *managedTestPunch
+	producerOnly *atomic.Bool
+}
+
+func (e managedTestEntry) RefreshIngress() {
+	e.Entry.(interface{ RefreshIngress() }).RefreshIngress()
 }
 
 func (e managedTestEntry) Start(ctx context.Context, hooks coreapi.Hooks) error {
+	resolve := hooks.ResolveLink
+	hooks.ResolveLink = func(client int, r coreapi.LinkResolve) (*coreapi.LinkGrant, error) {
+		g, err := resolve(client, r)
+		if err == nil && g.Origin != nil && e.producerOnly.Load() {
+			// Distinguish NPC producer shaping from the authoritative limiter.
+			g.Limiters = nil
+		}
+		return g, err
+	}
 	hooks.Coordinate = func(ctx context.Context, p coreapi.PunchPair) {
 		if e.punch.enabled.Load() {
 			_, _, _ = netx.Relay(ctx, p.Visitor, p.Provider)
