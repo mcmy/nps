@@ -177,7 +177,7 @@ type limitedUDPListener struct {
 	done   chan struct{}
 	wg     sync.WaitGroup
 	mu     sync.Mutex
-	peers  map[netip.AddrPort]*limitedUDPConn
+	peers  sync.Map // netip.AddrPort -> *limitedUDPConn
 	closed bool
 }
 
@@ -185,7 +185,6 @@ func newLimitedUDPListener(socket *net.UDPConn, policy rate.PacketAdmission, all
 	l := &limitedUDPListener{
 		socket: socket, policy: policy, allow: allow,
 		accept: make(chan *limitedUDPConn, udpAcceptBacklog), done: make(chan struct{}),
-		peers: make(map[netip.AddrPort]*limitedUDPConn),
 	}
 	l.wg.Go(l.run)
 	l.wg.Go(l.expireIdle)
@@ -202,34 +201,39 @@ func (l *limitedUDPListener) run() {
 			return
 		}
 		addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
-		l.mu.Lock()
-		c := l.peers[addr]
-		if c == nil && (l.closed || len(l.accept) == cap(l.accept) || !l.allow(net.UDPAddrFromAddrPort(addr))) {
-			l.mu.Unlock()
-			continue
+		if peer, ok := l.peers.Load(addr); ok {
+			c := peer.(*limitedUDPConn)
+			if stamp, admit := l.policy.Admit(n); admit {
+				c.enqueue(b[:n], stamp, false)
+			}
+		} else {
+			l.newPeer(addr, b[:n])
 		}
-		stamp, ok := l.policy.Admit(n)
-		if ok {
-			first := c == nil
-			if first {
-				c = &limitedUDPConn{
-					l: l, peer: addr, addr: net.UDPAddrFromAddrPort(addr),
-					q: udpQueue{ready: make(chan struct{}, 1), closed: make(chan struct{})},
-				}
-				l.peers[addr] = c
-			}
-			if c.q.push(b[:n], stamp, first) {
-				if stamp.IsZero() {
-					stamp = time.Now()
-				}
-				c.used.Store(int64(stamp.Sub(udpEpoch)))
-			}
-			if first {
-				l.accept <- c
-			}
-		}
-		l.mu.Unlock()
 	}
+}
+
+// Only the socket reader creates peers. It serializes creation with closing
+// the listener, while packets of established peers use their own queue lock.
+func (l *limitedUDPListener) newPeer(addr netip.AddrPort, packet []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || len(l.accept) == cap(l.accept) {
+		return
+	}
+	remote := net.UDPAddrFromAddrPort(addr)
+	if !l.allow(remote) {
+		return
+	}
+	stamp, admit := l.policy.Admit(len(packet))
+	if !admit {
+		return
+	}
+	c := &limitedUDPConn{l: l, peer: addr, addr: remote,
+		q: udpQueue{ready: make(chan struct{}, 1), closed: make(chan struct{})},
+	}
+	c.enqueue(packet, stamp, true)
+	l.peers.Store(addr, c)
+	l.accept <- c
 }
 
 func (l *limitedUDPListener) expireIdle() {
@@ -242,12 +246,14 @@ func (l *limitedUDPListener) expireIdle() {
 		case now := <-timer.C:
 			before := int64(now.Sub(udpEpoch) - udpSessionIdleTimeout)
 			l.mu.Lock()
-			for addr, c := range l.peers {
+			l.peers.Range(func(addr, peer any) bool {
+				c := peer.(*limitedUDPConn)
 				if c.accepted.Load() && c.used.Load() <= before {
-					delete(l.peers, addr)
+					l.peers.Delete(addr)
 					c.q.close()
 				}
-			}
+				return true
+			})
 			l.mu.Unlock()
 		}
 	}
@@ -258,6 +264,11 @@ func (l *limitedUDPListener) Accept() (net.Conn, error) {
 	case <-l.done:
 		return nil, net.ErrClosed
 	case c := <-l.accept:
+		select {
+		case <-l.done:
+			return nil, net.ErrClosed
+		default:
+		}
 		c.touch()
 		c.accepted.Store(true)
 		return c, nil
@@ -275,10 +286,11 @@ func (l *limitedUDPListener) stop() {
 	l.closed = true
 	close(l.done)
 	_ = l.socket.Close()
-	for _, c := range l.peers {
-		c.q.close()
-	}
-	clear(l.peers)
+	l.peers.Range(func(_, c any) bool {
+		c.(*limitedUDPConn).q.close()
+		return true
+	})
+	l.peers.Clear()
 	for len(l.accept) > 0 {
 		select {
 		case <-l.accept:
@@ -300,6 +312,15 @@ type limitedUDPConn struct {
 	q        udpQueue
 	used     atomic.Int64
 	accepted atomic.Bool
+}
+
+func (c *limitedUDPConn) enqueue(b []byte, stamp time.Time, first bool) {
+	if c.q.push(b, stamp, first) {
+		if stamp.IsZero() {
+			stamp = time.Now()
+		}
+		c.used.Store(int64(stamp.Sub(udpEpoch)))
+	}
 }
 
 func (c *limitedUDPConn) Read(b []byte) (int, error) {
@@ -332,8 +353,7 @@ func (c *limitedUDPConn) touch() { c.used.Store(int64(time.Since(udpEpoch))) }
 func (c *limitedUDPConn) Close() error {
 	c.l.mu.Lock()
 	defer c.l.mu.Unlock()
-	if c.l.peers[c.peer] == c {
-		delete(c.l.peers, c.peer)
+	if c.l.peers.CompareAndDelete(c.peer, c) {
 		c.q.close()
 	}
 	return nil

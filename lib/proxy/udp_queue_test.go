@@ -86,13 +86,13 @@ func TestUDPQueueDropsStalePacketsButKeepsFirstDuringDial(t *testing.T) {
 				if time.Now().After(until) {
 					t.Fatal("second packet did not enter the queue")
 				}
-				l.mu.Lock()
-				for _, p := range l.peers {
+				l.peers.Range(func(_, peer any) bool {
+					p := peer.(*limitedUDPConn)
 					p.q.mu.Lock()
 					count = p.q.count
 					p.q.mu.Unlock()
-				}
-				l.mu.Unlock()
+					return false
+				})
 				time.Sleep(2 * time.Millisecond)
 			}
 			time.Sleep(udpQueuedPacketLife + 15*time.Millisecond)
