@@ -22,6 +22,20 @@ import (
 	"github.com/zmuxio/zmux-go/zmuxquic"
 )
 
+func TestRefusalReaderSuccessfulReadDoesNotAllocate(t *testing.T) {
+	payload := []byte("PIPE")
+	input := bytes.NewReader(payload)
+	var refused atomic.Bool
+	reader := &refusalReader{ReadCloser: io.NopCloser(input), refused: &refused}
+	var buf [4]byte
+	if n := testing.AllocsPerRun(100, func() {
+		input.Reset(payload)
+		_, _ = reader.Read(buf[:])
+	}); n != 0 {
+		t.Fatalf("successful relay read allocated %v objects", n)
+	}
+}
+
 // quicPuncher makes direct paths on loopback: the provider listens and sends
 // its address over the control stream, the visitor connects to it.
 type quicPuncher struct {

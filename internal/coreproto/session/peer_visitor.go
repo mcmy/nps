@@ -616,9 +616,10 @@ type refusalReader struct {
 
 func (r *refusalReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
-	var se *zmux.StreamError
-	if errors.As(err, &se) && uint64(se.ErrorCode) == wire.CodeNotAllowed {
-		r.refused.Store(true)
+	if err != nil {
+		if se, ok := errors.AsType[*zmux.StreamError](err); ok && uint64(se.ErrorCode) == wire.CodeNotAllowed {
+			r.refused.Store(true)
+		}
 	}
 	return n, err
 }
