@@ -71,13 +71,14 @@ func (s stubRepository) CreateTunnel(tunnel *model.Tunnel) error {
 	}
 	return nil
 }
-func (stubRepository) GetTunnel(int) (*model.Tunnel, error) { return nil, nil }
-func (stubRepository) SaveTunnel(*model.Tunnel) error       { return nil }
-func (stubRepository) DeleteTunnelRecord(int) error         { return nil }
-func (stubRepository) CreateHost(*model.Host) error         { return nil }
-func (stubRepository) GetHost(int) (*model.Host, error)     { return nil, nil }
-func (stubRepository) SaveHost(*model.Host, string) error   { return nil }
-func (stubRepository) PersistHosts() error                  { return nil }
+func (stubRepository) GetTunnel(int) (*model.Tunnel, error)       { return nil, nil }
+func (stubRepository) SaveTunnel(*model.Tunnel) error             { return nil }
+func (stubRepository) SaveEditedTunnel(*model.Tunnel, bool) error { return nil }
+func (stubRepository) DeleteTunnelRecord(int) error               { return nil }
+func (stubRepository) CreateHost(*model.Host) error               { return nil }
+func (stubRepository) GetHost(int) (*model.Host, error)           { return nil, nil }
+func (stubRepository) SaveHost(*model.Host, string) error         { return nil }
+func (stubRepository) PersistHosts() error                        { return nil }
 func (stubRepository) FindReusableCert(string, int, int) (*model.Host, error) {
 	return nil, nil
 }
@@ -130,9 +131,12 @@ func (stubRuntime) ListTunnels(int, int, string, int, string, string, string) ([
 	return nil, 0
 }
 func (stubRuntime) AddTunnel(*model.Tunnel) error { return nil }
-func (stubRuntime) StopTunnel(int) error          { return nil }
-func (stubRuntime) StartTunnel(int) error         { return nil }
-func (stubRuntime) DeleteTunnel(int) error        { return nil }
+func (stubRuntime) ReplaceTunnel(_, _ *model.Tunnel, commit func() error) error {
+	return commit()
+}
+func (stubRuntime) StopTunnel(int) error   { return nil }
+func (stubRuntime) StartTunnel(int) error  { return nil }
+func (stubRuntime) DeleteTunnel(int) error { return nil }
 func (stubRuntime) ListHosts(int, int, int, string, string, string) ([]*model.Host, int) {
 	return nil, 0
 }

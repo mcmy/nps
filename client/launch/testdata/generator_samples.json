@@ -101,10 +101,20 @@
   "shell": "cmd",
   "link": "npc://vkey@1.2.3.4:8024?type=tcp",
   "access": [],
-  "one": "docker run -d --restart=always --name npc --net=host duan2001/npc -launch=\"npc://vkey@1.2.3.4:8024?type=tcp\"",
-  "multi": "docker run -d --restart=always --name npc --net=host duan2001/npc ^\n  -launch=\"npc://vkey@1.2.3.4:8024?type=tcp\"",
+  "one": "docker run -d --restart=always --name npc --net=host ghcr.io/mcmy/nps-client -launch=\"npc://vkey@1.2.3.4:8024?type=tcp\"",
+  "multi": "docker run -d --restart=always --name npc --net=host ghcr.io/mcmy/nps-client ^\n  -launch=\"npc://vkey@1.2.3.4:8024?type=tcp\"",
   "jsonc": "// npc -launch=@npc.jsonc\n// contains keys in clear text\n{\n  \"vkey\": \"vkey\",\n  \"paths\": [\n    {\n      \"url\": \"tcp://1.2.3.4:8024\"\n    }\n  ]\n}",
-  "base64": "docker run -d --restart=always --name npc --net=host duan2001/npc -launch=eyJ2a2V5IjoidmtleSIsInBhdGhzIjpbeyJ1cmwiOiJ0Y3A6Ly8xLjIuMy40OjgwMjQifV19"
+  "base64": "docker run -d --restart=always --name npc --net=host ghcr.io/mcmy/nps-client -launch=eyJ2a2V5IjoidmtleSIsInBhdGhzIjpbeyJ1cmwiOiJ0Y3A6Ly8xLjIuMy40OjgwMjQifV19"
+ },
+ {
+  "name": "docker custom",
+  "shell": "bash",
+  "link": "npc://vkey@1.2.3.4:8024?type=tcp",
+  "access": [],
+  "one": "docker run -d --restart=always --name npc --net=host registry.example:5000/my/npc:stable -launch=\"npc://vkey@1.2.3.4:8024?type=tcp\"",
+  "multi": "docker run -d --restart=always --name npc --net=host registry.example:5000/my/npc:stable \\\n  -launch=\"npc://vkey@1.2.3.4:8024?type=tcp\"",
+  "jsonc": "// npc -launch=@npc.jsonc\n// contains keys in clear text\n{\n  \"vkey\": \"vkey\",\n  \"paths\": [\n    {\n      \"url\": \"tcp://1.2.3.4:8024\"\n    }\n  ]\n}",
+  "base64": "docker run -d --restart=always --name npc --net=host registry.example:5000/my/npc:stable -launch=eyJ2a2V5IjoidmtleSIsInBhdGhzIjpbeyJ1cmwiOiJ0Y3A6Ly8xLjIuMy40OjgwMjQifV19"
  },
  {
   "name": "path choices",

@@ -88,7 +88,9 @@ func (a *App) GetClient(c Context) {
 	if client, err := a.Services.Clients.Get(id); err != nil {
 		respondCode(c, 0)
 	} else {
-		respondCodeData(c, 1, clientRateRows([]*model.Client{client})[0])
+		row := clientRateRows([]*model.Client{client})[0]
+		row.TimeLimitLocal = localTimeLimit(client.Flow)
+		respondCodeData(c, 1, row)
 	}
 }
 
@@ -252,11 +254,13 @@ type clientRateRow struct {
 	*model.Client
 	// LaunchForm is never set: it hides the client's large field from lists,
 	// which only need HasLaunch to fetch it when a row is opened.
-	LaunchForm   string `json:",omitempty"`
-	HasLaunch    bool   `json:",omitempty"`
-	NowConn      int32
-	UploadRate   int64
-	DownloadRate int64
+	LaunchForm     string `json:",omitempty"`
+	HasLaunch      bool   `json:",omitempty"`
+	NowConn        int32
+	UploadRate     int64
+	DownloadRate   int64
+	TimeLimitLocal string `json:"time_limit_local,omitempty"`
+	FlowRemain     *int64 `json:",omitempty"`
 }
 
 func clientRateRows(rows []*model.Client) []*clientRateRow {
@@ -269,7 +273,12 @@ func clientRateRows(rows []*model.Client) []*clientRateRow {
 			continue
 		}
 		upload, download := row.CurrentRates()
+		flow := row.Flow.Values()
 		result[i] = &clientRateRow{Client: row, HasLaunch: row.LaunchForm != "", NowConn: row.CurrentConnections(), UploadRate: upload, DownloadRate: download}
+		if flow.FlowLimit > 0 {
+			remain := flow.FlowLimit*1024*1024 - flow.Used
+			result[i].FlowRemain = &remain
+		}
 	}
 	return result
 }

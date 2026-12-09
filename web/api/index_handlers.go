@@ -131,7 +131,9 @@ func (a *App) GetOneTunnel(c Context) {
 	if tunnel, err := a.Services.Index.GetTunnel(id); err != nil {
 		respondCode(c, 0)
 	} else {
-		respondCodeData(c, 1, tunnelRateRows([]*model.Tunnel{tunnel})[0])
+		row := tunnelRateRows([]*model.Tunnel{tunnel})[0]
+		row.TimeLimitLocal = localTimeLimit(row.Flow)
+		respondCodeData(c, 1, row)
 	}
 }
 
@@ -218,7 +220,9 @@ func (a *App) GetHost(c Context) {
 	if host, err := a.Services.Index.GetHost(id); err != nil {
 		respondCode(c, 0)
 	} else {
-		respondCodeData(c, 1, a.withRouteViews(hostRateRows([]*model.Host{host}))[0])
+		row := a.withRouteViews(hostRateRows([]*model.Host{host}))[0]
+		row.TimeLimitLocal = localTimeLimit(row.Flow)
+		respondCodeData(c, 1, row)
 	}
 }
 
@@ -382,17 +386,30 @@ type tunnelRateRow struct {
 	NowConn    int32
 	HasLaunch  bool `json:",omitempty"`
 	// ServiceDown marks a target naming a virtual service nobody reports.
-	ServiceDown  bool `json:",omitempty"`
-	UploadRate   int64
-	DownloadRate int64
+	ServiceDown          bool   `json:",omitempty"`
+	ObservedWebTransport string `json:"observed_web_transport,omitempty"`
+	UploadRate           int64
+	DownloadRate         int64
+	TimeLimitLocal       string `json:"time_limit_local,omitempty"`
 }
 
 type hostRateRow struct {
 	*model.Host
 	*file.RouteView
-	NowConn      int32
-	UploadRate   int64
-	DownloadRate int64
+	NowConn        int32
+	UploadRate     int64
+	DownloadRate   int64
+	TimeLimitLocal string `json:"time_limit_local,omitempty"`
+}
+
+// Keep datetime-local inputs in the management server's local time, as in the
+// server-rendered editor. The ordinary Flow.TimeLimit carries the exact instant.
+func localTimeLimit(flow *model.Flow) string {
+	limit := flow.Values().TimeLimit
+	if limit.IsZero() {
+		return ""
+	}
+	return limit.Local().Format("2006-01-02T15:04:05")
 }
 
 func tunnelRateRows(rows []*model.Tunnel) []*tunnelRateRow {
@@ -405,7 +422,9 @@ func tunnelRateRows(rows []*model.Tunnel) []*tunnelRateRow {
 			continue
 		}
 		upload, download := row.CurrentRates()
-		result[i] = &tunnelRateRow{Tunnel: row.Clone(), HasLaunch: row.LaunchForm != "", NowConn: row.CurrentConnections(), UploadRate: upload, DownloadRate: download}
+		snapshot := row.Clone()
+		result[i] = &tunnelRateRow{Tunnel: snapshot, HasLaunch: row.LaunchForm != "", NowConn: row.CurrentConnections(),
+			UploadRate: upload, DownloadRate: download, ObservedWebTransport: snapshot.ObservedWebTransport()}
 	}
 	return result
 }

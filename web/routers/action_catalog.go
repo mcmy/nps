@@ -24,8 +24,10 @@ func registerSessionControllerRoutes(group *gin.RouterGroup, state *State, contr
 	registerActionRouteGroup(api, state, filtered, apiPrefix, true)
 }
 
-func registerProtectedControllerRoutes(group *gin.RouterGroup, state *State, controller string, specs []webapi.ActionSpec) {
-	registerDirectPageCatalog(group, state, controller, webapi.ProtectedPageSpecs())
+func registerProtectedControllerRoutes(group *gin.RouterGroup, state *State, controller string, specs []webapi.ActionSpec, legacyUI bool) {
+	if legacyUI {
+		registerDirectPageCatalog(group, state, controller, webapi.ProtectedPageSpecs())
+	}
 	filtered := filterActionSpecsByController(specs, controller)
 	if len(filtered) == 0 {
 		return

@@ -47,6 +47,7 @@ const cases = {
   'as client': [tunnel(), o => { o.asClient = true; o.named = true; o.name = 'home'; }],
   'as client visitor key': [Object.assign(tunnel(), {visitorKey: true}), o => { o.asClient = true; }],
   'docker': [client(), o => { o.run = 'docker'; o.os = 'cmd'; }],
+  'docker custom': [client(), o => { o.run = 'docker'; o.dockerImage = 'registry.example:5000/my/npc:stable'; }],
 };
 const out = Object.keys(cases).sort().map(name => {
   const [ctx, f] = cases[name], o = form(ctx, f);

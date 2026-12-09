@@ -5,6 +5,7 @@ import (
 	goflag "flag"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -459,8 +460,11 @@ func run() (*server.Server, error) {
 		return nil, err
 	}
 	srv.SetWebHandler(handler)
-	srv.AddConfigApplier(routers.ConfigApplier(db, identity, srv, srv.SetWebHandler))
 	srv.SetIPRegisterHandler(routers.InitIPRegister(db, identity, srv))
+	srv.AddConfigApplier(routers.ConfigApplier(db, identity, srv, func(handler http.Handler) {
+		srv.SetWebHandler(handler)
+		srv.SetIPRegisterHandler(routers.InitIPRegister(db, identity, srv))
+	}))
 	if srv.CanUpdateSelf() {
 		// query the latest release now, so that the dashboard knows it
 		install.LatestVersion()

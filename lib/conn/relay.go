@@ -1,7 +1,9 @@
 package conn
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -97,6 +99,14 @@ func relayFlow(limit byterate.Limiter, counters []*byterate.Counter, flows []Flo
 	}
 	if task != nil {
 		f.First = func(b []byte) { detectHTTP(b, task, remote) }
+		if entry, ok := task.(interface{ WebTransportObserver() func(string) }); ok && !inbound {
+			if observe := entry.WebTransportObserver(); observe != nil {
+				f.First = func(b []byte) {
+					detectHTTP(b, task, remote)
+					observe(webResponseTransport(b))
+				}
+			}
+		}
 	}
 	return f
 }
@@ -150,4 +160,26 @@ func detectHTTP(b []byte, task Entry, remote string) {
 		}
 	}
 	task.SetIsHTTP(isHTTP)
+}
+
+// webResponseTransport classifies the prefix of the backend's first response.
+// A visitor request or an unrecognized response provides no transport hint.
+func webResponseTransport(b []byte) string {
+	// TLS listeners can emit plaintext HTTP errors for a cleartext request.
+	// Require a successful, informational, or redirect response as a hint.
+	if (bytes.HasPrefix(b, []byte("HTTP/1.0 ")) || bytes.HasPrefix(b, []byte("HTTP/1.1 "))) &&
+		len(b) >= 12 && b[9] >= '1' && b[9] <= '3' && b[10] >= '0' && b[10] <= '9' && b[11] >= '0' && b[11] <= '9' {
+		return "http"
+	}
+	// A TLS handshake record starting with ServerHello supplies a transport
+	// hint even when the rest of the handshake follows in another read.
+	if len(b) < 11 || b[0] != 22 || b[1] != 3 || b[2] > 3 || b[5] != 2 || b[9] != 3 || b[10] > 3 {
+		return ""
+	}
+	recordLength := binary.BigEndian.Uint16(b[3:5])
+	helloLength := uint32(b[6])<<16 | uint32(b[7])<<8 | uint32(b[8])
+	if recordLength >= 6 && recordLength <= 16384 && helloLength >= 38 {
+		return "tls"
+	}
+	return ""
 }

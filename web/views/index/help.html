@@ -1,6 +1,36 @@
 <div class="row">
     <div class="col-md-12">
         <div class="tile">
+            <h3 class="tile-title" langtag="lg-server-docker"></h3>
+            <label for="server-docker-image" langtag="lg-docker-image"></label>
+            <input id="server-docker-image" class="form-control mb-2" placeholder="ghcr.io/mcmy/nps-server" spellcheck="false" autocomplete="off">
+            <p id="server-docker-error" class="text-danger" langtag="lg-err-image" hidden></p>
+            <pre><code id="server-docker-command"></code></pre>
+            <button id="server-docker-copy" class="btn btn-outline btn-primary btn-sm" type="button" langtag="lg-copy"></button>
+        </div>
+    </div>
+</div>
+<script src="{{.web_base_url}}/static/shared/launch-command.js?v={{asset "shared/launch-command.js"}}"></script>
+<script src="{{.web_base_url}}/static/js/launch-generator.js?v={{asset "js/launch-generator.js"}}"></script>
+<script>
+    (function () {
+        const image = document.getElementById('server-docker-image');
+        const command = document.getElementById('server-docker-command');
+        const copy = document.getElementById('server-docker-copy');
+        const error = document.getElementById('server-docker-error');
+        function refresh() {
+            command.textContent = LaunchGen.serverDocker(image.value);
+            copy.disabled = !command.textContent;
+            error.hidden = !copy.disabled;
+        }
+        image.addEventListener('input', refresh);
+        copy.addEventListener('click', () => copyText(command.textContent));
+        refresh();
+    })();
+</script>
+<div class="row">
+    <div class="col-md-12">
+        <div class="tile">
             <iframe frameborder="0" height="30px" scrolling="0"
                     src="https://ghbtns.com/github-btn.html?user=djylb&repo=nps&type=star&count=true&size=large"
                     width="160px"></iframe>

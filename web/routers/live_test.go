@@ -24,7 +24,7 @@ func TestLiveStatusRoutesRequireActor(t *testing.T) {
 			setActor(c, webapi.AnonymousActor())
 		}
 	})
-	registerProtectedRoutes(group, state)
+	registerProtectedRoutes(group, state, true)
 	for _, path := range []string{"/live/status", "/api/v1/live/status"} {
 		for _, admin := range []bool{false, true} {
 			body := url.Values{"resource": {"client"}, "items": {"[]"}, "global": {"In"}}

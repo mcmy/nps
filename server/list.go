@@ -33,7 +33,8 @@ func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, se
 			if view.Target == nil {
 				continue
 			}
-			if (typeVal != "" && view.Mode != typeVal || (clientId != 0 && v.Client.Id != clientId)) || (typeVal == "" && clientId != v.Client.Id) {
+			if !tunnelMatchesMode(view, typeVal) ||
+				((clientId != 0 || typeVal == "") && v.Client.Id != clientId) {
 				continue
 			}
 			allList = append(allList, v)
@@ -256,6 +257,18 @@ func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, se
 	}
 
 	return list, cnt
+}
+
+func tunnelMatchesMode(view model.TunnelView, mode string) bool {
+	if mode == "" || mode == "all" || mode == view.Mode {
+		return true
+	}
+	if view.Mode == "mixProxy" {
+		// The store canonicalizes older single-protocol modes to mixProxy.
+		return (mode == "httpProxy" && view.HttpProxy && !view.Socks5Proxy) ||
+			(mode == "socks5" && view.Socks5Proxy && !view.HttpProxy)
+	}
+	return false
 }
 
 // ListHosts returns a page of the domain entries that match, and how many match.

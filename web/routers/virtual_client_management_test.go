@@ -2,6 +2,7 @@ package routers
 
 import (
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/djylb/nps/lib/servercfg"
 	webapi "github.com/djylb/nps/web/api"
 	webservice "github.com/djylb/nps/web/service"
+	"github.com/djylb/nps/web/ui"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,10 +25,12 @@ func TestVirtualClientManagementHTTP(t *testing.T) {
 	backend := webservice.NewBackend(f.db, nil)
 	backend.Runtime = virtualManagementRuntime{backend.Runtime}
 	state.App.Services.Clients = webservice.DefaultClientService{Backend: backend}
+	// This test mounts the classic routes directly, outside of Init.
+	ui.SetRoot(filepath.Join(testRepoRoot(t), "web", "views"))
 	engine := gin.New()
 	group := engine.Group("")
 	group.Use(sessionMiddleware(), requestContextMiddleware(state), protectedRouteMiddleware(state))
-	registerProtectedRoutes(group, state)
+	registerProtectedRoutes(group, state, true)
 	admin := sessionCookiesFromIdentity(t, servercfg.Current(), (&webservice.SessionIdentity{Authenticated: true, IsAdmin: true, Username: "admin", Roles: []string{"admin"}}).Normalize())
 	page := performFormRequest(engine, http.MethodGet, "/client/edit?id=-1", admin, nil)
 	if page.Code != 200 || !strings.Contains(page.Body.String(), `value="-1"`) {
@@ -41,6 +45,10 @@ func TestVirtualClientManagementHTTP(t *testing.T) {
 		if denied.Code != 403 {
 			t.Fatalf("ordinary user read virtual: %d", denied.Code)
 		}
+		denied = performFormRequest(engine, http.MethodPost, prefix+"changestatus", f.cookies, map[string]string{"id": "-1", "status": "0"})
+		if denied.Code != 403 {
+			t.Fatalf("ordinary user changed virtual status: %d", denied.Code)
+		}
 		edited := performFormRequest(engine, http.MethodPost, prefix+"edit", admin, map[string]string{"id": "-1", "vkey": virtual.VerifyKey, "remark": "virtual edited", "rate_limit": "128", "max_conn": "5"})
 		if edited.Code != 200 || !strings.Contains(edited.Body.String(), `"status":1`) || virtual.Remark != "virtual edited" || virtual.MaxConn != 5 {
 			t.Fatalf("virtual save: %d %s", edited.Code, edited.Body.String())
@@ -51,7 +59,7 @@ func TestVirtualClientManagementHTTP(t *testing.T) {
 				t.Fatalf("virtual status: %d %s", response.Code, response.Body.String())
 			}
 		}
-		for _, action := range []string{"del", "update"} {
+		for _, action := range []string{"del", "kick", "update"} {
 			response = performFormRequest(engine, http.MethodPost, prefix+action, admin, map[string]string{"id": "-1"})
 			if response.Code != 200 || !strings.Contains(response.Body.String(), `"status":0`) {
 				t.Fatalf("virtual %s not blocked: %d %s", action, response.Code, response.Body.String())

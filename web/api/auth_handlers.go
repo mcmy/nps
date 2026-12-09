@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/hex"
+	"runtime"
 	"strings"
 
 	"github.com/djylb/nps/lib/clock"
@@ -11,11 +12,17 @@ import (
 )
 
 func (a *App) Bootstrap(c Context) {
+	c.SetResponseHeader("Cache-Control", "no-store")
 	c.RespondJSON(200, a.bootstrapPayload(c))
 }
 
 func (a *App) bootstrapPayload(c Context) BootstrapPayload {
-	return a.bootstrapPayloadWithShellAssets(c, a.managementShellAssets(a.currentConfig()))
+	cfg := a.currentConfig()
+	var assets ui.ManagementShellAssets
+	if cfg.Web.LegacyUI() {
+		assets = a.managementShellAssets(cfg)
+	}
+	return a.bootstrapPayloadWithShellAssets(c, assets)
 }
 
 func (a *App) bootstrapPayloadWithShellAssets(c Context, shellAssets ui.ManagementShellAssets) BootstrapPayload {
@@ -83,6 +90,8 @@ func (a *App) bootstrapPayloadWithShellAssets(c Context, shellAssets ui.Manageme
 			AllowUserChangeUsername: cfg.Feature.AllowUserChangeUsername,
 			SystemInfoDisplay:       cfg.Feature.SystemInfoDisplay,
 			OpenCaptcha:             cfg.Feature.OpenCaptcha,
+			ShapingEnabled:          info.ShapingConfigured,
+			TransparentTCP:          runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "freebsd",
 		},
 		Security: BootstrapSecurity{
 			SecureMode: cfg.Security.SecureMode,
@@ -137,6 +146,21 @@ func (a *App) bootstrapPayloadWithShellAssets(c Context, shellAssets ui.Manageme
 			},
 		},
 		Request: c.Metadata(),
+	}
+	if !cfg.Web.LegacyUI() {
+		payload.UI.Mode = "modern"
+		payload.UI.ManagementShell = joinBase(cfg.Web.BaseURL, "/console")
+		payload.UI.LegacyPagesEnabled = false
+		payload.UI.SPAFallbackEnabled = false
+		payload.Routes.Render = ""
+		payload.Routes.AppShell = payload.UI.ManagementShell
+		payload.Routes.AppAssetsBase = joinBase(cfg.Web.BaseURL, "/static/console/assets")
+		payload.Routes.Login = joinBase(cfg.Web.BaseURL, "/")
+		payload.Routes.Logout = joinBase(cfg.Web.BaseURL, "/api/v1/login/logout")
+		for i := range payload.Pages {
+			payload.Pages[i].DirectPath = ""
+			payload.Pages[i].RenderPath = ""
+		}
 	}
 	if a != nil {
 		if a.Passkeys != nil {

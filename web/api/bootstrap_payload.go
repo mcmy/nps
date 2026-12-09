@@ -52,6 +52,8 @@ type BootstrapFeatures struct {
 	AllowUserChangeUsername bool `json:"allow_user_change_username"`
 	SystemInfoDisplay       bool `json:"system_info_display"`
 	OpenCaptcha             bool `json:"open_captcha"`
+	ShapingEnabled          bool `json:"shaping_enabled"`
+	TransparentTCP          bool `json:"transparent_tcp"`
 }
 
 type BootstrapSecurity struct {

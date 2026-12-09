@@ -118,7 +118,7 @@ func TestRequestIntTrimsSpace(t *testing.T) {
 		}
 	}
 
-	resp = performFormRequest(f.handler, http.MethodGet, "/index/edit?id=%20203", f.cookies, nil)
+	resp = performFormRequest(f.handler, http.MethodGet, "/auth/page/index/edit?id=%20203", f.cookies, nil)
 	if resp.Code != http.StatusForbidden {
 		t.Fatalf("edit page with padded id status = %d, want 403", resp.Code)
 	}
@@ -195,8 +195,9 @@ func TestEditHostClientSelection(t *testing.T) {
 // listeners so that it exercises the real request and persistence paths.
 type virtualClientEditRuntime struct{ webservice.Runtime }
 
-func (virtualClientEditRuntime) StopTunnel(int) error  { return nil }
-func (virtualClientEditRuntime) StartTunnel(int) error { return nil }
+func (virtualClientEditRuntime) ReplaceTunnel(_, _ *model.Tunnel, commit func() error) error {
+	return commit()
+}
 
 func TestEditResourceVirtualClientSelection(t *testing.T) {
 	for _, resource := range []string{"tunnel", "host"} {
@@ -211,7 +212,7 @@ func TestEditResourceVirtualClientSelection(t *testing.T) {
 			engine := gin.New()
 			group := engine.Group("")
 			group.Use(sessionMiddleware(), requestContextMiddleware(state), protectedRouteMiddleware(state))
-			registerIndexRoutes(group, state)
+			registerProtectedControllerRoutes(group, state, "index", webapi.ProtectedActionCatalog(state.App), true)
 			adminCookies := sessionCookiesFromIdentity(t, servercfg.Current(), (&webservice.SessionIdentity{
 				Authenticated: true, IsAdmin: true, Username: "admin", Roles: []string{"admin"},
 			}).Normalize())

@@ -5,7 +5,9 @@ package ports
 import (
 	"math/rand"
 	"net"
+	"strconv"
 
+	"github.com/djylb/nps/lib/conn"
 	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/netaddr"
 )
@@ -44,21 +46,60 @@ func (a Allowed) TestTunnelPort(t *model.Tunnel) bool {
 	if t == nil {
 		return false
 	}
-	_, udp := t.ListenKinds()
-	return a.testPortUsage(t.Port, t.View().Mode, udp)
+	tcp, udp := t.ListenKinds()
+	if !tcp && !udp {
+		return true
+	}
+	if !a.Allows(t.Port) {
+		return false
+	}
+	view := t.View()
+	address := view.ServerIp
+	if address == "" {
+		address = "0.0.0.0"
+	}
+	address = net.JoinHostPort(address, strconv.Itoa(t.Port))
+	if tcp {
+		socket, err := net.Listen("tcp", address)
+		if err != nil {
+			return false
+		}
+		_ = socket.Close()
+	}
+	if udp {
+		var socket net.PacketConn
+		var err error
+		if view.Mode == "udp" {
+			socket, err = net.ListenPacket("udp", address)
+		} else {
+			socket, err = conn.NewUdpConnByAddr(address)
+		}
+		if err != nil {
+			return false
+		}
+		_ = socket.Close()
+	}
+	return true
+}
+
+// Allows checks the configured port policy without probing a socket.
+func (a Allowed) Allows(p int) bool {
+	if p > 65535 || p < 0 {
+		return false
+	}
+	if len(a.set) != 0 {
+		_, allowed := a.set[p]
+		return allowed
+	}
+	return true
 }
 
 func (a Allowed) testPortUsage(p int, m string, needUDP bool) (b bool) {
 	if m == "secret" {
 		return true
 	}
-	if p > 65535 || p < 0 {
+	if !a.Allows(p) {
 		return false
-	}
-	if len(a.set) != 0 {
-		if _, ok := a.set[p]; !ok {
-			return false
-		}
 	}
 	needTCP := m != "udp"
 	if needTCP && !canListenTCP(p) {
@@ -107,6 +148,7 @@ func (a Allowed) GenerateTunnelPort(t *model.Tunnel) int {
 	}
 	v := t.View()
 	probe := &model.Tunnel{
+		ServerIp:    v.ServerIp,
 		Mode:        v.Mode,
 		Socks5Proxy: v.Socks5Proxy,
 	}

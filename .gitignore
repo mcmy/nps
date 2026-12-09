@@ -5,6 +5,10 @@
 .vscode/
 *.tar.gz
 *.json
+!web/console/package.json
+!web/console/package-lock.json
+!web/console/tsconfig.json
+web/console/node_modules/
 !client/launch/testdata/*.json
 *.tmp
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/djylb/netx"
@@ -24,25 +25,44 @@ const (
 type UdpModeServer struct {
 	*BaseServer
 	listener *udpflow.PacketListener
+	socket   net.PacketConn
 }
 
 func NewUdpModeServer(bridge NetBridge, task *model.Tunnel, allowLocalProxy bool) *UdpModeServer {
 	return &UdpModeServer{BaseServer: NewBaseServer(bridge, task, allowLocalProxy)}
 }
 
-// Bind opens the UDP socket. Each visitor address becomes a session; the
-// datagrams of all of them are limited by the task's rates, dropping those
-// over the limits.
+func (s *UdpModeServer) PrepareBind() error {
+	return s.prepareBind(net.JoinHostPort(s.Task.ListenIP(), strconv.Itoa(s.Task.Port)))
+}
+
+func (s *UdpModeServer) RestoreBind(_, udp net.Addr) error {
+	return s.prepareBind(udp.String())
+}
+
+func (s *UdpModeServer) prepareBind(address string) error {
+	return s.BindLocked(func() error {
+		if s.socket == nil {
+			socket, err := net.ListenPacket("udp", address)
+			if err != nil {
+				return err
+			}
+			s.socket = socket
+		}
+		return nil
+	})
+}
+
+// Bind gives each visitor address a session on the prepared UDP socket.
 func (s *UdpModeServer) Bind() error {
+	if err := s.PrepareBind(); err != nil {
+		return err
+	}
 	return s.BindLocked(func() error {
 		if s.listener != nil {
 			return nil
 		}
-		udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP(s.Task.ListenIP()), Port: s.Task.Port})
-		if err != nil {
-			return err
-		}
-		pc := rate.NewVisitorPacketConn(udp, s.Task.Client.Rate, s.Task.RateLimiter())
+		pc := rate.NewVisitorPacketConn(s.socket, s.Task.Client.Rate, s.Task.RateLimiter())
 		s.listener = udpflow.NewPacketListener(pc,
 			udpflow.WithPacketAcceptFilter(func(peer net.Addr, _ []byte) bool {
 				return !s.Bridge.IsServer() || !datagramDenied(peer, s.Bridge.GlobalSource(), s.Task.Client, s.Task.View().Source)
@@ -52,6 +72,16 @@ func (s *UdpModeServer) Bind() error {
 		)
 		return nil
 	})
+}
+
+func (s *UdpModeServer) ListenAddrs() (tcp, udp net.Addr) {
+	_ = s.BindLocked(func() error {
+		if s.socket != nil {
+			udp = s.socket.LocalAddr()
+		}
+		return nil
+	})
+	return nil, udp
 }
 
 func (s *UdpModeServer) Start() error {
@@ -160,9 +190,12 @@ func (c *headerConn) Read(p []byte) (int, error) {
 
 func (s *UdpModeServer) Close() error {
 	var listener *udpflow.PacketListener
-	s.MarkClosed(func() { listener = s.listener })
+	var socket net.PacketConn
+	s.MarkClosed(func() { listener, socket = s.listener, s.socket })
 	if listener != nil {
 		_ = listener.Close()
+	} else if socket != nil {
+		_ = socket.Close()
 	}
 	return nil
 }

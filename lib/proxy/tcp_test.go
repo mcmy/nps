@@ -32,6 +32,75 @@ func newTestHTTPProxyServer(t *testing.T) *TunnelModeServer {
 	return NewTunnelModeServer(ProcessMix, bridge, task, false)
 }
 
+func TestReplacedTCPListenerCannotPublishWhenRelayStartsLate(t *testing.T) {
+	task := &model.Tunnel{
+		Mode: "tcp", ServerIp: "127.0.0.1", Client: model.NewClient("observation-test", false, false),
+		Flow: new(model.Flow), Target: new(model.Target),
+	}
+	bridge := &localDialBridge{}
+	old := NewTunnelModeServer(ProcessTunnel, bridge, task, false)
+	if err := old.Bind(); err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	current := NewTunnelModeServer(ProcessTunnel, bridge, task, false)
+	if err := current.Bind(); err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+
+	// This represents a handler of the old instance that was still opening
+	// its backend link when the same task was rebound.
+	relay := func(server *TunnelModeServer, response string) {
+		t.Helper()
+		inbound, visitor := net.Pipe()
+		outbound, backend := net.Pipe()
+		defer visitor.Close()
+		defer backend.Close()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			link := conn.NewLink(conn.LinkTCP, "", false, false, "", true)
+			server.pipeClientConn(outbound, conn.NewConn(inbound), link, task.Client,
+				[]conn.Flow{task.Flow}, 0, nil, task, true, conn.LinkTCP)
+		}()
+		go func() { _, _ = io.WriteString(backend, response) }()
+		_ = visitor.SetReadDeadline(time.Now().Add(3 * time.Second))
+		got := make([]byte, len(response))
+		if _, err := io.ReadFull(visitor, got); err != nil || string(got) != response {
+			t.Errorf("relayed %q, err = %v, want %q", got, err, response)
+		}
+		_ = visitor.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("relay did not finish")
+		}
+	}
+	const httpResponse = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+	relay(old, httpResponse)
+	if got := task.ObservedWebTransport(); got != "" {
+		t.Fatalf("old listener observation = %q, want empty", got)
+	}
+	const tlsResponse = "\x16\x03\x03\x00\x2a\x02\x00\x00\x26\x03\x03"
+	relay(current, tlsResponse)
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := current.Bind(); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.ObservedWebTransport(); got != "tls" {
+		t.Fatalf("observation after old close and repeated current bind = %q, want tls", got)
+	}
+	if task.IsHttp {
+		t.Fatal("legacy IsHttp remained true after TLS")
+	}
+	if got, want := task.Flow.Values().ExportFlow, int64(len(httpResponse)+len(tlsResponse)); got != want {
+		t.Fatalf("relayed bytes charged = %d, want %d", got, want)
+	}
+}
+
 // TestProcessHttpServesKeepAliveAndReturnsOnClose checks the lifecycle of the
 // forward proxy: it keeps the client connection open across requests,
 // returns as soon as the client goes away, and closing the server closes

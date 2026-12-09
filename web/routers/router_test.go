@@ -51,6 +51,7 @@ func TestDirectPageRenderAndPageAPI(t *testing.T) {
 	}()
 
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -358,6 +359,7 @@ func TestWebBaseURLPrefix(t *testing.T) {
 	}()
 
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=/nps",
@@ -461,7 +463,7 @@ func TestInvalidSessionCookieFallsBackToFreshSession(t *testing.T) {
 		runenv.ConfPath = oldConfPath
 	}()
 
-	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+	configPath := writeTestConfig(t, "nps.conf", "web_ui=legacy\n"+strings.Join([]string{
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -502,7 +504,7 @@ func TestBlankAdminCredentialsAutoLogin(t *testing.T) {
 		runenv.ConfPath = oldConfPath
 	}()
 
-	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+	configPath := writeTestConfig(t, "nps.conf", "web_ui=legacy\n"+strings.Join([]string{
 		"web_username=",
 		"web_password=",
 		"web_base_url=",
@@ -589,6 +591,7 @@ func TestCloseUnknownPathWithoutResponseWhenEnabled(t *testing.T) {
 	}()
 
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -650,6 +653,7 @@ func TestBootstrapPagesReflectPermissions(t *testing.T) {
 
 	db := resetTestDB(t)
 	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+		"web_ui=legacy",
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -813,7 +817,7 @@ func TestAuthPageControllerAliases(t *testing.T) {
 		runenv.ConfPath = oldConfPath
 	}()
 
-	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+	configPath := writeTestConfig(t, "nps.conf", "web_ui=legacy\n"+strings.Join([]string{
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -1371,7 +1375,7 @@ func TestIPRegisterPageAndGlobalFirewall(t *testing.T) {
 	oldConfPath := runenv.ConfPath
 	runenv.ConfPath = repoRoot
 	defer func() { runenv.ConfPath = oldConfPath }()
-	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+	configPath := writeTestConfig(t, "nps.conf", "web_ui=legacy\n"+strings.Join([]string{
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=",
@@ -1434,7 +1438,7 @@ func TestIPRegisterPathsWithBaseURLAndStandalone(t *testing.T) {
 	oldConfPath := runenv.ConfPath
 	runenv.ConfPath = repoRoot
 	defer func() { runenv.ConfPath = oldConfPath }()
-	configPath := writeTestConfig(t, "nps.conf", strings.Join([]string{
+	configPath := writeTestConfig(t, "nps.conf", "web_ui=legacy\n"+strings.Join([]string{
 		"web_username=admin",
 		"web_password=secret",
 		"web_base_url=/nps",
@@ -1547,7 +1551,7 @@ func TestLoginSetsOneSessionCookie(t *testing.T) {
 	oldConfPath := runenv.ConfPath
 	runenv.ConfPath = repoRoot
 	defer func() { runenv.ConfPath = oldConfPath }()
-	configPath := writeTestConfig(t, "nps.conf", "web_username=admin\nweb_password=secret\nweb_base_url=\nopen_captcha=false\nsecure_mode=true\n")
+	configPath := writeTestConfig(t, "nps.conf", "web_ui=legacy\n"+"web_username=admin\nweb_password=secret\nweb_base_url=\nopen_captcha=false\nsecure_mode=true\n")
 	if err := servercfg.Load(configPath); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}

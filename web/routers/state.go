@@ -39,7 +39,10 @@ func (s *State) BaseURL() string {
 }
 
 func (s *State) LoginURL() string {
-	return joinBase(s.BaseURL(), "/login/index")
+	if s.CurrentConfig().Web.LegacyUI() {
+		return joinBase(s.BaseURL(), "/login/index")
+	}
+	return joinBase(s.BaseURL(), "/")
 }
 
 func (s *State) AdminUsername() string {

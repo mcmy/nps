@@ -69,7 +69,7 @@
                 {{if .passkey_login}}
                 <button type="button" id="passkeyLogin" class="btn btn-outline-primary block full-width" hidden langtag="word-passkeylogin"></button>
                 <script type="module">
-                    import { passkeysAvailable, usePasskey } from "{{.web_base_url}}/static/js/passkeys.js?v={{asset "js/passkeys.js"}}";
+                    import { passkeysAvailable, usePasskey } from "{{.web_base_url}}/static/shared/passkeys.js?v={{asset "shared/passkeys.js"}}";
                     const button = document.getElementById("passkeyLogin");
                     button.hidden = !passkeysAvailable();
                     button.addEventListener("click", async () => {
@@ -109,7 +109,7 @@
             web_base_url : "{{.web_base_url}}",
             version      : "{{.version}}",
             lang_v       : "{{asset "page/languages.xml"}}",
-            pow_v        : "{{asset "js/pow-worker.js"}}",
+            pow_v        : "{{asset "shared/pow-worker.js"}}",
             publicKey    : `{{.public_key}}`,
             loginNonce   : "{{.login_nonce}}",
             loginDelay   : {{.login_delay}},
@@ -159,7 +159,7 @@
         async function calcPowX(encPwd, bits, timeoutMs = 60000) {
             if (window.Worker) {
                 return new Promise((resolve, reject) => {
-                    const w = new Worker(window.nps.web_base_url + '/static/js/pow-worker.js?v=' + window.nps.pow_v);
+                    const w = new Worker(window.nps.web_base_url + '/static/shared/pow-worker.js?v=' + window.nps.pow_v);
                     const timer = setTimeout(() => {
                         w.terminate();
                         reject('PoW timeout');

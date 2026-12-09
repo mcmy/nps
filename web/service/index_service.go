@@ -251,27 +251,14 @@ func (s DefaultIndexService) EditTunnel(input TunnelInput) (TunnelMutation, erro
 	} else if !webTunnelMode(desiredMode) {
 		return TunnelMutation{}, fmt.Errorf("%w: %q", ErrTunnelModeInvalid, desiredMode)
 	}
-	probe := &model.Tunnel{
-		Port:        form.Port,
-		Mode:        desiredMode,
-		HttpProxy:   form.HttpProxy,
-		Socks5Proxy: form.Socks5Proxy,
-	}
-	if probe.Port <= 0 {
-		probe.Port = tunnel.Port
-	}
-	if probe.Port != tunnel.Port || probe.Mode != tunnel.Mode || probe.Socks5Proxy != tunnel.Socks5Proxy {
-		if _, err := s.resolveTunnelPort(probe); err != nil {
-			return TunnelMutation{}, err
-		}
-	}
-
 	targetFallback := ""
 	if tunnel.Target != nil {
 		targetFallback = tunnel.Target.TargetStr
 	}
 
-	tunnel.Port = probe.Port
+	if form.Port > 0 {
+		tunnel.Port = form.Port
+	}
 	tunnel.Mode = desiredMode
 	applyTunnelForm(tunnel, form, input, client.Id, targetFallback, destRules)
 	if err := s.checkServiceTarget(tunnel, client.Id); err != nil {
@@ -280,16 +267,11 @@ func (s DefaultIndexService) EditTunnel(input TunnelInput) (TunnelMutation, erro
 	lists.applyTo(&tunnel.SourceLists, "tunnel "+strconv.Itoa(tunnel.Id))
 	tunnel.Flow.SetLimits(formFlowLimits(form.Flow))
 
-	if err := s.Backend.Repository.SaveTunnel(tunnel); err != nil {
-		return TunnelMutation{}, err
-	}
-	if input.ResetFlow {
-		tunnel.Flow.ResetTraffic()
-	}
-	if err := s.Backend.Runtime.StopTunnel(tunnel.Id); err != nil && !isTaskNotRunning(err) {
-		return TunnelMutation{}, err
-	}
-	if err := s.Backend.Runtime.StartTunnel(tunnel.Id); err != nil {
+	// A successful edit starts the tunnel, including one previously stopped.
+	tunnel.Status = true
+	if err := s.Backend.Runtime.ReplaceTunnel(stored, tunnel, func() error {
+		return s.Backend.Repository.SaveEditedTunnel(tunnel, input.ResetFlow)
+	}); err != nil {
 		return TunnelMutation{}, normalizeRuntimeError(err)
 	}
 
@@ -669,7 +651,7 @@ func normalizeRuntimeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(err.Error(), "the port open error") {
+	if err.Error() == "the port open error" {
 		return ErrPortUnavailable
 	}
 	return err
