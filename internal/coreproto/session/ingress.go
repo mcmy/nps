@@ -14,7 +14,7 @@ import (
 )
 
 func peerClientScope(id int) uint64 {
-	return wire.IngressPeerClient | uint64(max(0, id))
+	return wire.IngressPeerClient | min(uint64(max(0, id)), wire.IngressPeerClient-1)
 }
 
 func (a *Acceptor) kickIngressVisitors(provider int) {

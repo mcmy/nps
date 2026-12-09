@@ -69,14 +69,14 @@ func (t *Tunnel) IngressScope() uint64 {
 	if t.hostRateScope != 0 {
 		return t.hostRateScope
 	}
-	if t.Id <= 0 {
+	if t.Id <= 0 || uint64(t.Id) >= 1<<59 {
 		return 1
 	}
 	return uint64(t.Id) << 1
 }
 
 func HostIngressScope(id int) uint64 {
-	if id <= 0 {
+	if id <= 0 || uint64(id) >= 1<<59 {
 		return 1
 	}
 	return uint64(id)<<1 | 1
