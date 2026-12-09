@@ -1,11 +1,42 @@
 package model
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
 	"sync"
 
 	"github.com/djylb/nps/lib/rate"
 )
+
+// IsRateOnlyEdit compares saved settings independently of observations,
+// counters and the runtime objects owned by a running listener.
+func (t *Tunnel) IsRateOnlyEdit(other *Tunnel) bool {
+	a, b := t.Clone(), other.Clone()
+	if a.Client != b.Client || a.Routes != b.Routes {
+		return false
+	}
+	config := func(c *Tunnel) *Tunnel {
+		c.UploadLimit, c.DownloadLimit = 0, 0
+		c.Client = nil
+		c.IsHttp, c.RunStatus, c.NowConn = false, false, 0
+		health := c.HealthCheck()
+		c.HealthConfig = &health
+		if c.Flow != nil {
+			c.Flow = &Flow{FlowLimit: c.Flow.FlowLimit, TimeLimit: c.Flow.TimeLimit}
+		}
+		if c.UserAuth != nil && c.UserAuth.Content == "" && len(c.UserAuth.AccountMap) == 0 {
+			c.UserAuth = nil
+		}
+		return c
+	}
+	left, err := json.Marshal(config(a))
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(config(b))
+	return err == nil && bytes.Equal(left, right)
+}
 
 // RateLimits stores per-entry limits in KiB/s. Runtime buckets are never persisted.
 // Upload runs from visitors to the backend; download runs in the other direction.

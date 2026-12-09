@@ -5,6 +5,41 @@ import (
 	"testing"
 )
 
+func TestLegacySymmetricEntryRate(t *testing.T) {
+	const data = `{"RateLimit":64,"UploadLimit":0}`
+	var tunnel Tunnel
+	var host Host
+	for _, test := range []struct {
+		entry any
+		limit *RateLimits
+	}{{&tunnel, &tunnel.RateLimits}, {&host, &host.RateLimits}} {
+		if err := json.Unmarshal([]byte(data), test.entry); err != nil {
+			t.Fatal(err)
+		}
+		if test.limit.UploadLimit != 0 || test.limit.DownloadLimit != 64 {
+			t.Fatalf("%T did not retain explicit unlimited upload and legacy download", test.entry)
+		}
+	}
+}
+
+func TestPortMappingSharesDirectionalLimitsAndFlow(t *testing.T) {
+	parent := &Tunnel{
+		Mode: "tcp", Ports: "8000,8002-8003",
+		Target: &Target{TargetStr: "[::1]:9000,9002-9003"}, Flow: new(Flow),
+	}
+	parent.SetRateLimits(32, 48)
+	mappings, err := parent.PortMappings()
+	if err != nil || len(mappings) != 3 || mappings[2].Target != "[::1]:9003" {
+		t.Fatalf("port mappings = %v, %v", mappings, err)
+	}
+	for _, m := range mappings {
+		child := parent.PortListener(m)
+		if child.Flow != parent.Flow || child.RateLimiter() != parent.RateLimiter() || child.Route().Target.TargetStr != m.Target {
+			t.Fatalf("listener at %d lost target or shared controls", m.Port)
+		}
+	}
+}
+
 func TestRateLimitsPersistenceAndHostSharing(t *testing.T) {
 	h := &Host{Id: 1}
 	h.SetRateLimits(12, 34)

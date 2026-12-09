@@ -21,7 +21,8 @@ import (
 // a fresh flow and the no-store mark; the receiver gives it an id.
 func ReadTask(r io.Reader) (*model.Tunnel, error) {
 	var m *control.Task
-	if err := control.Read(r, &m); err != nil {
+	legacyRates, err := readEntry(r, &m)
+	if err != nil {
 		return nil, err
 	}
 	if m == nil {
@@ -31,6 +32,7 @@ func ReadTask(r io.Reader) (*model.Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
+	legacyRates.apply(&t.RateLimits)
 	t.NoStore = true
 	t.Flow = new(model.Flow)
 	return t, nil
@@ -39,7 +41,8 @@ func ReadTask(r io.Reader) (*model.Tunnel, error) {
 // ReadHost reads a host sent with FlagNewHost; the receiver gives it an id.
 func ReadHost(r io.Reader) (*model.Host, error) {
 	var m *control.Host
-	if err := control.Read(r, &m); err != nil {
+	legacyRates, err := readEntry(r, &m)
+	if err != nil {
 		return nil, err
 	}
 	if m == nil {
@@ -49,6 +52,7 @@ func ReadHost(r io.Reader) (*model.Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	legacyRates.apply(&h.RateLimits)
 	h.Flow = new(model.Flow)
 	h.NoStore = true
 	return h, nil
