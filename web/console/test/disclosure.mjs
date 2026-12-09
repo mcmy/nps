@@ -121,9 +121,20 @@ export async function verifyFormDisclosure(browser, panel) {
         }
         await page.setViewportSize({ width: 1040, height: 840 });
       }
+      await button(navigation, pages[1]).click();
+      await button(page.locator('.page-actions'), add).click();
+      const managed = add === '新增';
+      await drawer.locator('input[type=radio][value=clientlink]').check();
+      await drawer.getByText(managed ? '客户端 A（监听端）' : 'Client A (listener)', { exact: true }).waitFor();
+      await drawer.getByText(managed ? '客户端 B（目标端）' : 'Client B (destination)', { exact: true }).waitFor();
+      await button(drawer, expand).click();
+      await drawer.getByLabel(managed ? '中转双向合计上限（KiB/s）' : 'Combined relay rate limit (KiB/s)').waitFor();
+      await button(drawer, collapse).click();
+      await button(drawer, cancel).click();
+      await drawer.waitFor({ state: 'detached' });
       if (add === '新增') await button(page, '切换语言').click();
     }
-    console.log('passed: client, tunnel and host disclosure in Chinese and English at 1040px and 375px, draft values, keyboard focus, empty results and search/filter layout');
+    console.log('passed: bilingual client, tunnel and host disclosure, client link controls, draft values, focus and responsive layout');
   } finally {
     await page.context().close();
   }

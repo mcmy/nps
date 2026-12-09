@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/djylb/byterate"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/proxy"
+	"github.com/djylb/nps/lib/rate"
 )
 
 var ErrClientLinkPending = errors.New("waiting for both client link endpoints")
@@ -280,14 +280,15 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 			return func() { unwatch(); release() }, nil
 		},
 		Limiters: func() (coreapi.Limiter, coreapi.Limiter) {
-			g, exit := t.ControlGroup(), b.ControlGroup()
-			// The task group includes A and the global group. Include only
-			// B's own level so the common global budget is charged once.
-			read, write := exit.Limiters()
-			up := newPipeLimiter(byterate.NewHierarchy(g.Writes(), write), flows, true)
-			down := newPipeLimiter(byterate.NewHierarchy(g.Reads(), read), flows, false)
-			up.counters = append(up.counters, exit.Traffic())
-			down.counters = append(down.counters, exit.Traffic())
+			b.ControlGroup() // Initialize B's client budget if needed.
+			b.RLock()
+			targetRate := b.Rate
+			b.RUnlock()
+			read, write, targetTraffic := rate.PeerRelayLimits(t.ControlGroup(), targetRate, t.ClientLinkRate())
+			up := newPipeLimiter(write, flows[:2], b.Flow, true)
+			down := newPipeLimiter(read, flows[:2], b.Flow, false)
+			up.counters = append(up.counters, targetTraffic)
+			down.counters = append(down.counters, targetTraffic)
 			return up, down
 		},
 		AddDirect: func(in, out uint64) { t.Flow.AddDirect(clampInt64(in), clampInt64(out)) },

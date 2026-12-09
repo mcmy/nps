@@ -11,6 +11,7 @@ import (
 
 	"github.com/djylb/nps/lib/clock"
 	"github.com/djylb/nps/lib/logevent"
+	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/version"
 	webapi "github.com/djylb/nps/web/api"
 	"github.com/djylb/nps/web/framework"
@@ -187,6 +188,27 @@ func clientOwnershipMiddleware(state *State) gin.HandlerFunc {
 
 func tunnelOwnershipMiddleware(state *State) gin.HandlerFunc {
 	return resourceOwnershipMiddleware(state, state.Authorization().RequireTunnel)
+}
+
+var clientLinkOrigins = http.NewCrossOriginProtection()
+
+func clientLinkMutationOrigin(state *State) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		request := newAPIContext(c)
+		managed := request.String("type") == model.ModeClientLink
+		if !managed {
+			id, err := strconv.Atoi(request.String("id"))
+			if err == nil {
+				t, err := state.App.Services.Index.GetTunnel(id)
+				managed = err == nil && t.View().Mode == model.ModeClientLink
+			}
+		}
+		if managed && clientLinkOrigins.Check(c.Request) != nil {
+			abortForbidden(c)
+			return
+		}
+		c.Next()
+	}
 }
 
 func hostOwnershipMiddleware(state *State) gin.HandlerFunc {

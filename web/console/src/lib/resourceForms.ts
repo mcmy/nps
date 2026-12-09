@@ -89,6 +89,7 @@ const tunnel: Field[] = [
   { key: 'link_target_port', label: '客户端 B 的回环端口', path: 'LinkTargetPort', modes: ['clientlink'], numeric: true, required: true },
   { key: 'link_protocol', label: '监听协议', path: 'LinkProtocol', modes: ['clientlink'], options: ['tcp', 'udp', 'all'] },
   { key: 'link_mode', label: '连接方式', path: 'LinkMode', modes: ['clientlink'], options: ['auto', 'relay', 'direct'] },
+  { key: 'link_rate_limit', label: '中转双向合计上限（KiB/s）', path: 'LinkRateLimit', modes: ['clientlink'], numeric: true, group: '配额' },
   ...grouped('路由', [
     { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret'] },
     { key: 'no_relay', label: '中继策略', path: 'NoRelay', options: yesNo, modes: ['secret'] },

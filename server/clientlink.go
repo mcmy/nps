@@ -98,6 +98,9 @@ func (s *Server) replaceManagedTunnel(previous, proposed *model.Tunnel, commit f
 		return err
 	}
 	_, running := s.tasks.Load(previous.Id)
+	if running && commit != nil && previous.IsRateOnlyEdit(proposed) {
+		return commit()
+	}
 	if running && previous.ClientLinkRoute("", "").Overlaps(proposed.ClientLinkRoute("", "")) {
 		// The sockets may overlap even when the endpoints belong to distinct
 		// client IDs. Close and acknowledge the former bind before rebinding.

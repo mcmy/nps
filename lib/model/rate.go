@@ -17,7 +17,7 @@ func (t *Tunnel) IsRateOnlyEdit(other *Tunnel) bool {
 		return false
 	}
 	config := func(c *Tunnel) *Tunnel {
-		c.UploadLimit, c.DownloadLimit = 0, 0
+		c.UploadLimit, c.DownloadLimit, c.LinkRateLimit = 0, 0, 0
 		c.Client = nil
 		c.IsHttp, c.RunStatus, c.NowConn = false, false, 0
 		health := c.HealthCheck()

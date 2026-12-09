@@ -13,13 +13,23 @@ import (
 
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
+	"github.com/zmuxio/zmux-go"
 )
 
 const managedActivate = 1
 
 func (s *serverSession) ManagedNetwork() (string, bool) {
 	return hex.EncodeToString(s.t.hello.ManagedNetwork), !s.visitorOnly && !s.configOnly &&
-		s.Record() != "trusted" && s.t.hello.HasCap(wire.CapManagedListen) && s.t.hello.HasCap(wire.CapLink)
+		managedEncrypted(s.zc) && s.t.hello.HasCap(wire.CapManagedListen) && s.t.hello.HasCap(wire.CapLink)
+}
+
+func managedEncrypted(zc *zmux.Conn) bool {
+	switch zc.WeakestRecordMode() {
+	case zmux.RecordSealed, zmux.RecordBound:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *serverSession) MatchesClientKey(key string) bool {
@@ -68,7 +78,7 @@ func (s *serverSession) PrepareManagedListen(ctx context.Context, cfg coreapi.Ma
 
 func (s *clientSession) serveManagedListen(ctx context.Context, lc *linkConn, fields []byte) {
 	defer lc.Close()
-	if s.d.cfg.ManagedListen == nil || s.visitorOnly || s.RecordMode() == "trusted" || len(fields) != 0 {
+	if s.d.cfg.ManagedListen == nil || s.visitorOnly || !managedEncrypted(s.zc) || len(fields) != 0 {
 		failLink(lc, true, wire.CodeUnsupported)
 		return
 	}

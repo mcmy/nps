@@ -26,7 +26,7 @@ func TestManagedClientLinkClassicForms(t *testing.T) {
 	for _, form := range []string{"index/add.html", "index/edit.html"} {
 		data := map[string]any{"t": task, "isAdmin": true, "name": model.ModeClientLink, "type": model.ModeClientLink}
 		page := renderView(t, form, data)
-		for _, key := range []string{"client_id", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode"} {
+		for _, key := range []string{"client_id", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode", "link_rate_limit"} {
 			if !strings.Contains(page, `name="`+key+`"`) {
 				t.Errorf("%s missing %s", form, key)
 			}

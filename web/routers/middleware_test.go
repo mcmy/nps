@@ -150,6 +150,25 @@ func TestManagedClientLinkRequiresAdmin(t *testing.T) {
 	if !strings.Contains(resp.Body.String(), "forbidden") {
 		t.Fatalf("non-admin create = %d %s", resp.Code, resp.Body.String())
 	}
+
+	adminCookies := sessionCookiesFromIdentity(t, servercfg.Current(), (&webservice.SessionIdentity{
+		Authenticated: true, IsAdmin: true, Username: "admin", Roles: []string{"admin"},
+	}).Normalize())
+	for _, path := range []string{"/index/del", "/api/v1/index/del"} {
+		req := httptest.NewRequest(http.MethodPost, path+"?id="+strconv.Itoa(id), nil)
+		req.Header.Set("Origin", "https://unrelated.example")
+		for _, cookie := range adminCookies {
+			req.AddCookie(cookie)
+		}
+		resp := httptest.NewRecorder()
+		f.handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusForbidden {
+			t.Fatalf("cross-origin admin request to %s = %d %s", path, resp.Code, resp.Body.String())
+		}
+	}
+	if stored, err := f.db.GetTask(id); err != nil || stored != task {
+		t.Fatalf("denied mutation changed the managed rule: %v", err)
+	}
 }
 
 func TestEditHostClientSelection(t *testing.T) {

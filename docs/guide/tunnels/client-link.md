@@ -10,7 +10,7 @@
 | 仅中转 | 只通过 NPS 中转。 |
 | 仅直连 | 等待 P2P 直连。打洞失败时连接失败。 |
 
-真实中转复用 Secret/P2P 的 PIPE，按隧道上行和下行限速、两端客户端速率及服务端全局额度计量。直连在客户端之间传输，单独统计，无中转限速。监听在局域网或通配地址时，能访问该监听端口的主机可以使用这条规则。
+中转通过 Secret/P2P 的 PIPE。规则的「中转双向合计上限」由 TCP、UDP、所有连接和两个方向共享，可与独立的上行和下行限额同时生效。两端客户端各自与其普通转发共享客户端额度，服务端全局额度对同一份中转字节只计一次。额度单位为 KiB/s，零表示不限。中转按 PIPE 上转发的字节计量，包含其中的加密会话开销。直连单独统计并绕过中转限速。监听在局域网或通配地址时，能访问该监听端口的主机可以使用这条规则。
 
 ## Client links
 
@@ -24,4 +24,4 @@ Each endpoint needs an upgraded NPC, its own registered client key and an encryp
 | Relay only | Uses only the NPS relay. |
 | Direct only | Requires a direct P2P path. Connections fail if punching fails. |
 
-Relayed traffic uses the existing Secret/P2P PIPE and its tunnel, client and global rate controls. Direct bytes are metered separately and bypass relay limits. A wildcard or LAN listener lets any host that can reach that socket use the link.
+Relayed traffic uses the Secret/P2P PIPE. A rule's **Combined relay rate limit** covers TCP, UDP, all connections and both directions. It works alongside separate upload and download limits. Each endpoint shares its client budget with its ordinary forwarding, and the server's global budget charges the same relay bytes once. Limits use KiB/s, with zero meaning unlimited. Relay counters measure forwarded PIPE bytes, including encrypted session overhead. Direct bytes are metered separately and bypass relay limits. A wildcard or LAN listener lets any host that can reach that socket use the link.

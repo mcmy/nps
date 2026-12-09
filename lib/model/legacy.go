@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"net"
 	"strconv"
 
 	"github.com/djylb/nps/lib/netaddr"
@@ -86,11 +87,26 @@ func (t *Tunnel) UnmarshalJSON(data []byte) error {
 	v := struct {
 		*tunnel
 		legacyEntryRates
+		TargetClientID int `json:"TargetClientId"`
+		TargetPort     int
 	}{tunnel: (*tunnel)(t)}
 	if err := json.Unmarshal(data, &v); err != nil {
 		return err
 	}
 	v.legacyEntryRates.apply(&t.RateLimits)
+	// Older client links carried only relay traffic and defaulted the
+	// destination to the listener port when TargetPort was omitted.
+	if t.Mode == ModeClientLink && t.LinkClientID == 0 && v.TargetClientID > 0 {
+		t.LinkClientID = v.TargetClientID
+		t.LinkTargetPort = v.TargetPort
+		if t.LinkTargetPort == 0 {
+			t.LinkTargetPort = t.Port
+		}
+		if t.LinkMode == "" {
+			t.LinkMode = "relay"
+		}
+		t.Target = &Target{TargetStr: net.JoinHostPort("127.0.0.1", strconv.Itoa(t.LinkTargetPort))}
+	}
 	return nil
 }
 

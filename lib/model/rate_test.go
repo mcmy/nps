@@ -22,6 +22,22 @@ func TestLegacySymmetricEntryRate(t *testing.T) {
 	}
 }
 
+func TestLegacyClientLinkRate(t *testing.T) {
+	var task Tunnel
+	const old = `{"Mode":"clientlink","Client":{"Id":1},"TargetClientId":2,"Port":18001,"ServerIp":"127.0.0.1","LinkProtocol":"all","LinkRateLimit":42}`
+	if err := json.Unmarshal([]byte(old), &task); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.ValidateClientLink(); err != nil {
+		t.Fatal(err)
+	}
+	if task.LinkClientID != 2 || task.LinkTargetPort != 18001 || task.LinkMode != "relay" ||
+		task.Target.TargetStr != "127.0.0.1:18001" || task.ClientLinkRate().Limit() != 42*1024 ||
+		task.UploadLimit != 0 || task.DownloadLimit != 0 {
+		t.Fatalf("legacy link did not retain the combined relay rate and endpoints: %+v", task.View())
+	}
+}
+
 func TestPortMappingSharesDirectionalLimitsAndFlow(t *testing.T) {
 	parent := &Tunnel{
 		Mode: "tcp", Ports: "8000,8002-8003",

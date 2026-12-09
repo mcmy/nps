@@ -511,6 +511,10 @@
 		<zh-CN>连接方式</zh-CN>
 		<en-US>Connection mode</en-US>
 	</lang>
+	<lang id="word-clientlink-rate">
+		<zh-CN>中转双向合计上限（KiB/s）</zh-CN>
+		<en-US>Combined relay rate limit (KiB/s)</en-US>
+	</lang>
 	<lang id="word-clientlink-auto">
 		<zh-CN>自动</zh-CN>
 		<en-US>Automatic</en-US>

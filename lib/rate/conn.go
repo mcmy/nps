@@ -56,23 +56,32 @@ func NewVisitorPacketConn(pc net.PacketConn, r *Rate, entry ...*Directional) *by
 // after removing transport framing. This wrapper owns no forwarding slot or
 // flow quota, and should only be used for traffic relayed by the server.
 func NewPeerRelayConn(conn net.Conn, source, target, shared *Rate, datagram bool) *byterate.Conn {
-	g := source.Group()
-	var taskLimit, targetLimit byterate.Limiter
-	if shared != nil {
-		taskLimit = shared.relayLimits()
+	if source == target {
+		target = nil
 	}
-	if target != nil && target != source {
-		targetLimit = target.relayLimits()
-	}
-	opts := []byterate.Option{byterate.WithLimiters(
-		byterate.NewHierarchy(g.Reads(), targetLimit, taskLimit),
-		byterate.NewHierarchy(g.Writes(), targetLimit, taskLimit),
-	)}
-	if targetLimit != nil {
-		opts = append(opts, byterate.WithCounter(target.peerCounter()))
+	read, write, targetTraffic := PeerRelayLimits(source.Group(), target, shared)
+	opts := []byterate.Option{byterate.WithLimiters(read, write)}
+	if targetTraffic != nil {
+		opts = append(opts, byterate.WithCounter(targetTraffic))
 	}
 	if datagram {
 		opts = append(opts, byterate.WithDatagram())
 	}
 	return byterate.NewConn(conn, opts...)
+}
+
+// PeerRelayLimits supplies the same hierarchy to a caller that relays its
+// own streams. The source group includes its ancestor rates and counters.
+// The target counter uses the relay's read/write orientation.
+func PeerRelayLimits(source *byterate.Group, target, shared *Rate) (read, write byterate.Limiter, targetTraffic *byterate.Counter) {
+	var taskLimit, targetLimit byterate.Limiter
+	if shared != nil {
+		taskLimit = shared.relayLimits()
+	}
+	if target != nil {
+		targetLimit = target.relayLimits()
+		targetTraffic = target.peerCounter()
+	}
+	return byterate.NewHierarchy(source.Reads(), targetLimit, taskLimit),
+		byterate.NewHierarchy(source.Writes(), targetLimit, taskLimit), targetTraffic
 }

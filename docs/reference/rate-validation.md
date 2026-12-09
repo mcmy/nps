@@ -15,7 +15,7 @@
 | 热改 | 全局和客户端改值以及隧道和域名单独清除限速在原桶生效。只改限速而不改变监听参数的隧道保留现有监听。修改模式、地址、端口等参数仍走原有重绑及回滚流程 |
 | 访问控制与额度 | IP、验证、目标 ACL、连接数、有效期、流量统计和总流量配额均由原有入口处理。点对点直连通过现有独立统计上报。配额耗尽时现有点对点回落停止中转 |
 
-客户端互联接线时，在选中 NPS 中转后，用 `rate.NewPeerRelayConn(targetFacingPayload, source.Rate, target.Rate, taskRate, udp)` 包装面向目标的一端。UDP 在拆帧后调用，可在中转入口队列前使用 `rate.PeerPacketAdmission(source.Rate, target.Rate, taskRate).Allow(n)`。一个任务保持同一个 `*rate.Rate`，编辑时调用 `ResetLimit`。读取为目标到来源，写入为来源到目标。连接数及任务/双方流量配额由路由层继续负责。
+客户端互联的 NPS 中转使用 `zmux.Splice`，直接接入与 `rate.NewPeerRelayConn` 共用的 `rate.PeerRelayLimits`。一个任务复用一个 `*rate.Rate`，编辑时在原桶生效。上行从来源到目标，下行从目标到来源。中转 PIPE 承载端到端加密的嵌套会话，服务端按转发的 PIPE 字节计量。服务端在这条路径上无法拆出应用层 UDP 报文，UDP 监听端和目标端也不能执行仅针对中转的入口丢包；它们可能同时承载直连。全局、双方、任务合计和显式方向限额均由实际的中转 PIPE 执行。
 
 旧 nps2 会把独立入口策略发给 NPC。此实现通过现有流控把 NPS 上的实际限额传回生产端，NPC 无需读取新字段或保存第二份限额。首次建立时已经限速的专用 TCP socket 可额外调整接收窗口，运行中才启用限速的连接仍由共享桶调度。UDP 使用 netx 的固定会话队列上限和短前置入队额度。旧版的 200 ms 逐包过期及按已排队字节缩减队列未移植到 netx。
 

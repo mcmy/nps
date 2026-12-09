@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -69,6 +70,7 @@ func TestManagedClientLink(t *testing.T) {
 		t.Fatalf("offline save: ready=%t err=%v", s.TunnelRunning(next.Id), err)
 	}
 	var leaseAccess atomic.Pointer[[]byte]
+	var leaseVisitor atomic.Pointer[coreapi.Visitor]
 	dial := func(c *model.Client, managed bool) coreapi.ClientSession {
 		t.Helper()
 		addr := net.JoinHostPort(cfg.BridgeTCPIP, strconv.Itoa(cfg.BridgeTCPPort))
@@ -82,6 +84,7 @@ func TestManagedClientLink(t *testing.T) {
 			prepare := dc.ManagedListen
 			dc.ManagedListen = func(ctx context.Context, cfg coreapi.ManagedListen, v coreapi.Visitor) (coreapi.ManagedBinding, error) {
 				leaseAccess.Store(&cfg.Access)
+				leaseVisitor.Store(&v)
 				return prepare(ctx, cfg, v)
 			}
 		}
@@ -105,8 +108,69 @@ func TestManagedClientLink(t *testing.T) {
 	bSession := dial(b, true)
 	waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
 	addr := net.JoinHostPort(next.ServerIp, strconv.Itoa(next.Port))
+	globalBeforeIn, globalBeforeOut := rate.GlobalTraffic()
+	sourceBefore, targetBefore := a.Flow.Values(), b.Flow.Values()
 	managedRoundTrip(t, "tcp", addr)
 	managedRoundTrip(t, "udp", addr)
+	waitManaged(t, func() bool {
+		up, down := rate.GlobalTraffic()
+		up, down = up-globalBeforeIn, down-globalBeforeOut
+		source, target, task := a.Flow.Values(), b.Flow.Values(), next.Flow.Values()
+		return up > 0 && down > 0 && task.InletFlow == up && task.ExportFlow == down &&
+			source.InletFlow-sourceBefore.InletFlow == up && source.ExportFlow-sourceBefore.ExportFlow == down &&
+			target.InletFlow-targetBefore.InletFlow == down && target.ExportFlow-targetBefore.ExportFlow == up
+	})
+
+	t.Run("live relay rate hierarchy", func(t *testing.T) {
+		c := managedRoundTrip(t, "tcp", addr)
+		defer c.Close()
+		shared := next.ClientLinkRate()
+		listener, _ := s.tasks.Load(next.Id)
+		changeTaskRate := func(limit int) {
+			t.Helper()
+			probe := next.Clone()
+			probe.SetClientLinkRate(limit)
+			if err := s.ReplaceTunnel(next, probe, func() error { return db.UpdateTask(probe) }); err != nil {
+				t.Fatal(err)
+			}
+			if current, err := db.GetTask(next.Id); err != nil || current != next || current.ClientLinkRate() != shared {
+				t.Fatalf("rate-only edit replaced the task or its bucket: %v", err)
+			}
+			if current, _ := s.tasks.Load(next.Id); current != listener || !s.TunnelRunning(next.Id) {
+				t.Fatal("rate-only edit replaced the remote listener")
+			}
+		}
+
+		for _, step := range []struct {
+			name   string
+			change func(int)
+		}{
+			{"task", changeTaskRate},
+			{"source client", func(limit int) { a.Rate.ResetLimit(int64(limit) * 1024) }},
+			{"target client", func(limit int) { b.Rate.ResetLimit(int64(limit) * 1024) }},
+		} {
+			t.Run(step.name, func(t *testing.T) {
+				defer step.change(0)
+				step.change(1)
+				payload := bytes.Repeat([]byte{0xc7}, 16<<10)
+				got := make([]byte, len(payload))
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+				if _, err := c.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				_ = c.SetReadDeadline(time.Now().Add(120 * time.Millisecond))
+				n, err := io.ReadFull(c, got)
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("live cap did not delay the existing relay: received %d bytes, err=%v", n, err)
+				}
+				step.change(0)
+				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				if _, err := io.ReadFull(c, got[n:]); err != nil || !bytes.Equal(got, payload) {
+					t.Fatalf("cleared cap did not resume the existing relay: %v", err)
+				}
+			})
+		}
+	})
 
 	t.Run("lease proof belongs to A", func(t *testing.T) {
 		address := net.JoinHostPort(cfg.BridgeTCPIP, strconv.Itoa(cfg.BridgeTCPPort))
@@ -125,6 +189,23 @@ func TestManagedClientLink(t *testing.T) {
 		_, err = visitor.OpenLink(t.Context(), coreapi.LinkRequest{Network: "tcp", ProviderTarget: true, WantReply: true})
 		if !coreapi.IsNotAllowed(err) {
 			t.Fatalf("unrelated NPC got lease access: %v", err)
+		}
+	})
+
+	t.Run("target is fixed by the rule", func(t *testing.T) {
+		v := leaseVisitor.Load()
+		if v == nil {
+			t.Fatal("listener did not receive its visitor")
+		}
+		c, err := (*v).OpenLink(t.Context(), coreapi.LinkRequest{
+			Network: "tcp", Target: "127.0.0.1:" + strconv.Itoa(next.Port), WantReply: true,
+		})
+		if err == nil {
+			_ = c.Close()
+			t.Fatal("managed link opened a TCP destination outside its rule")
+		}
+		if !coreapi.IsNotAllowed(err) {
+			t.Fatalf("unexpected target refusal: %v", err)
 		}
 	})
 
@@ -219,7 +300,28 @@ func TestManagedClientLink(t *testing.T) {
 		}
 		before := direct.Flow.Values()
 		relayIn, relayOut := rate.GlobalTraffic()
-		managedRoundTrip(t, "tcp", addr)
+		t.Run("relay limits do not reach direct", func(t *testing.T) {
+			global := rate.GlobalLimit()
+			defer rate.SetGlobalLimit(global)
+			rate.SetGlobalLimit(1024)
+			a.Rate.ResetLimit(1024)
+			b.Rate.ResetLimit(1024)
+			direct.SetClientLinkRate(1)
+			defer a.Rate.ResetLimit(0)
+			defer b.Rate.ResetLimit(0)
+			defer direct.SetClientLinkRate(0)
+			c := managedRoundTrip(t, "tcp", addr)
+			defer c.Close()
+			payload := bytes.Repeat([]byte{0xbb}, 16<<10)
+			got := make([]byte, len(payload))
+			_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+			if _, err := c.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("direct TCP was affected by relay limits: %v", err)
+			}
+		})
 		managedRoundTrip(t, "udp", addr)
 		waitManaged(t, func() bool { return direct.Flow.Values().DirectIn > before.DirectIn })
 		after := direct.Flow.Values()

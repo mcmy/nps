@@ -762,6 +762,8 @@ type Tunnel struct {
 	LinkTargetPort int    `json:",omitempty"`
 	LinkProtocol   string `json:",omitempty"`
 	LinkMode       string `json:",omitempty"`
+	LinkRateLimit  int    `json:",omitempty"` // shared relay budget, KiB/s
+	linkRate       *rate.Rate
 
 	Target       *Target
 	Routes       *RouteSet `json:"-"`
@@ -957,6 +959,7 @@ func (t *Tunnel) Clone() *Tunnel {
 	}
 	c.LinkClientID, c.LinkTargetPort = t.LinkClientID, t.LinkTargetPort
 	c.LinkProtocol, c.LinkMode = t.LinkProtocol, t.LinkMode
+	c.LinkRateLimit = t.LinkRateLimit
 	c.CopySourceLists(&t.SourceLists)
 	flow := t.Flow
 	t.RUnlock()
@@ -998,6 +1001,15 @@ func (t *Tunnel) Update(other *Tunnel) {
 // already open keep counting against the edited tunnel.
 func (t *Tunnel) AdoptRuntime(previous *Tunnel) {
 	t.adopt(&previous.RateLimits)
+	if t.Mode == ModeClientLink && previous.Mode == ModeClientLink {
+		shared := previous.ClientLinkRate()
+		t.Lock()
+		t.linkRate = shared
+		if limit := limitBytes(t.LinkRateLimit); shared.Limit() != limit {
+			shared.ResetLimit(limit)
+		}
+		t.Unlock()
+	}
 	t.ControlGroup()
 	t.adoptFlow(previous)
 }

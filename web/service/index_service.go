@@ -334,8 +334,10 @@ func applyTunnelForm(tunnel, form *model.Tunnel, input TunnelInput, clientID int
 	if tunnel.Mode == model.ModeClientLink {
 		tunnel.Target = &model.Target{TargetStr: "127.0.0.1:" + strconv.Itoa(tunnel.LinkTargetPort)}
 		tunnel.Password = ""
+		tunnel.SetClientLinkRate(form.LinkRateLimit)
 	} else {
 		tunnel.LinkClientID, tunnel.LinkTargetPort, tunnel.LinkProtocol, tunnel.LinkMode = 0, 0, "", ""
+		tunnel.SetClientLinkRate(0)
 	}
 }
 

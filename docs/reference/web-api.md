@@ -115,6 +115,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `link_target_port` | `clientlink` 专用。客户端 B 在 `127.0.0.1` 上监听的服务端口，必填 |
 | `link_protocol` | `clientlink` 专用。监听 `tcp`、`udp` 或 `all` |
 | `link_mode` | `clientlink` 专用。`auto` 自动、`relay` 仅中转、`direct` 仅直连 |
+| `link_rate_limit` | `clientlink` 专用。中转所有连接和协议的双向合计上限，KiB/s，`0` 不限 |
 | `remark` | 备注 |
 | `compress` | 这条隧道的压缩算法：空为跟随客户端，`snappy`、`zstd`，`off` 不压缩 |
 | `max_conn` | 最大连接数，`0` 不限 |

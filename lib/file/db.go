@@ -293,7 +293,13 @@ func (s *DbUtils) replaceClientLink(old, proposed *model.Tunnel, reset bool) err
 		store.taskLock.Unlock()
 		return err
 	}
-	proposed.AdoptRuntime(old)
+	if old.IsRateOnlyEdit(proposed) {
+		old.SetRateLimits(proposed.UploadLimit, proposed.DownloadLimit)
+		old.SetClientLinkRate(proposed.LinkRateLimit)
+		proposed = old
+	} else {
+		proposed.AdoptRuntime(old)
+	}
 	if reset {
 		proposed.Flow.ResetTraffic()
 	}
