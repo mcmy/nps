@@ -366,6 +366,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .connection-details dt { color: var(--muted); font-size: 10px; }
 .connection-details dd { margin: 3px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 14px; }
+.ip-registration-actions { grid-column: 1 / -1; }
+.ip-registration-actions.stacked > .btn { flex-basis: 100%; }
 .field { min-width: 0; }
 .field.full, .form-span { grid-column: 1 / -1; }
 label.field { display: flex; flex-direction: column; gap: 7px; font-size: 12px; font-weight: 650; }

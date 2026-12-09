@@ -1,5 +1,5 @@
 import { Languages, Moon, Sun } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { baseFromLocation, request } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import type { Discovery } from '../lib/types';
@@ -24,6 +24,26 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
   const [feedback, setFeedback] = useState<{ message: string; ip?: string; until?: string }>();
   const [busy, setBusy] = useState(false);
   const [hours, setHours] = useState('0');
+  const actions = useRef<HTMLDivElement>(null);
+  const hasReturnAction = Boolean(onClose || loginURL);
+  useLayoutEffect(() => {
+    const row = actions.current;
+    if (!row || !hasReturnAction) return;
+    const submit = row.firstElementChild as HTMLElement;
+    const back = row.lastElementChild as HTMLElement;
+    const updateLayout = () => {
+      // Let flex wrapping determine whether the translated labels fit.
+      row.classList.remove('stacked');
+      row.classList.toggle('stacked', submit.offsetTop !== back.offsetTop);
+    };
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(row);
+    return () => {
+      observer.disconnect();
+      row.classList.remove('stacked');
+    };
+  }, [hasReturnAction, language]);
   const refreshCaptcha = useCallback(async () => {
     if (discovery.features.open_captcha) setCaptcha(await request(discovery.routes.captcha_new));
   }, [discovery.features.open_captcha, discovery.routes.captcha_new]);
@@ -66,7 +86,7 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
           <CaptchaRefresh src={captcha.url} onRefresh={() => void refreshCaptcha().catch(showError)} />
         </div>
       </div>}
-      <div className="page-actions">
+      <div className="page-actions ip-registration-actions" ref={actions}>
         <button type="submit" className="btn primary" disabled={busy || (!!discovery.features.open_captcha && !captcha)}>{t('登记访问 IP')}</button>
         {onClose && <button type="button" className="btn" onClick={onClose}>{t('返回控制台')}</button>}
         {loginURL && <a className="btn" href={loginURL}>{t('返回控制台')}</a>}
