@@ -260,6 +260,7 @@ type clientRateRow struct {
 	UploadRate     int64
 	DownloadRate   int64
 	TimeLimitLocal string `json:"time_limit_local,omitempty"`
+	FlowRemain     *int64 `json:",omitempty"`
 }
 
 func clientRateRows(rows []*model.Client) []*clientRateRow {
@@ -272,7 +273,12 @@ func clientRateRows(rows []*model.Client) []*clientRateRow {
 			continue
 		}
 		upload, download := row.CurrentRates()
+		flow := row.Flow.Values()
 		result[i] = &clientRateRow{Client: row, HasLaunch: row.LaunchForm != "", NowConn: row.CurrentConnections(), UploadRate: upload, DownloadRate: download}
+		if flow.FlowLimit > 0 {
+			remain := flow.FlowLimit*1024*1024 - flow.Used
+			result[i].FlowRemain = &remain
+		}
 	}
 	return result
 }

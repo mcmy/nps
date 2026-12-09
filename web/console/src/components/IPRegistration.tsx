@@ -1,19 +1,32 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { Languages, Moon, Sun } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { baseFromLocation, request } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import type { Discovery } from '../lib/types';
 import SinglePicker from './SinglePicker';
 
-export default function IPRegistration({ discovery, onClose, loginURL }: { discovery: Pick<Discovery, 'routes' | 'features'>; onClose?: () => void; loginURL?: string }) {
-  const { t } = useI18n();
+export default function IPRegistration({ discovery, onClose, loginURL, initialIP, theme, onThemeChange }: {
+  discovery: Pick<Discovery, 'routes' | 'features'>; onClose?: () => void; loginURL?: string; initialIP?: string;
+  theme: 'light' | 'dark'; onThemeChange: () => void;
+}) {
+  const { language, setLanguage, t } = useI18n();
+  const [visitorIP, setVisitorIP] = useState(initialIP || '');
+  const base = baseFromLocation();
+  useEffect(() => {
+    if (initialIP !== undefined) return;
+    const controller = new AbortController();
+    void request<{ ip: string }>(base + '/api/v1/ip/register/options', { signal: controller.signal })
+      .then(options => setVisitorIP(options.ip)).catch(() => {});
+    return () => controller.abort();
+  }, [base, initialIP]);
   const [captcha, setCaptcha] = useState<{ id: string; url: string }>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hours, setHours] = useState('0');
-  async function refreshCaptcha() {
+  const refreshCaptcha = useCallback(async () => {
     if (discovery.features.open_captcha) setCaptcha(await request(discovery.routes.captcha_new));
-  }
-  useEffect(() => { void refreshCaptcha().catch(error => setMessage(error.message)); }, [discovery]);
+  }, [discovery.features.open_captcha, discovery.routes.captcha_new]);
+  useEffect(() => { void refreshCaptcha().catch(error => setMessage(error.message)); }, [refreshCaptcha]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,8 +44,14 @@ export default function IPRegistration({ discovery, onClose, loginURL }: { disco
   }
 
   const key = new URLSearchParams(location.search).get('key') || '';
-  return <main className="auth-screen"><section className="auth-panel">
+  return <main className="auth-screen"><div className="auth-tools">
+    <button className="icon-btn" type="button" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')}
+      aria-label={t('切换语言')} title={language === 'zh' ? 'English' : '中文'}><Languages /></button>
+    <button className="icon-btn" type="button" onClick={onThemeChange}
+      aria-label={t('切换主题')}>{theme === 'dark' ? <Sun /> : <Moon />}</button>
+  </div><section className="auth-panel">
     <h1>{t('登记访问 IP')}</h1>
+    {visitorIP && <p>{t('当前访问 IP')} <strong className="mono">{visitorIP}</strong></p>}
     <form className="form-grid" onSubmit={submit}>
       <label className="field full">{t('登记密钥')}<input name="key" type="password" defaultValue={key} required /></label>
       <SinglePicker field className="full" name="hours" label={t('有效时长')} value={hours} onChange={setHours}
@@ -41,7 +60,7 @@ export default function IPRegistration({ discovery, onClose, loginURL }: { disco
         }))]} />
       {captcha && <div className="field full"><label htmlFor="register-captcha">{t('图形验证码')}</label>
         <div className="captcha-row"><input type="hidden" name="captcha_id" value={captcha.id} />
-          <input id="register-captcha" name="captcha" required />
+          <input key={captcha.id} id="register-captcha" name="captcha" required />
           <button type="button" onClick={() => void refreshCaptcha().catch(error => setMessage(error.message))}><img src={captcha.url} alt={t('换一张')} /></button>
         </div>
       </div>}
@@ -56,16 +75,21 @@ export default function IPRegistration({ discovery, onClose, loginURL }: { disco
 }
 
 export function StandaloneIPRegistration() {
-  type Options = { open_captcha: boolean; login_url: string };
+  type Options = { open_captcha: boolean; login_url: string; ip: string };
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('nps-theme') === 'dark' ? 'dark' : 'light');
   const [options, setOptions] = useState<Options>();
   const [error, setError] = useState('');
   const base = baseFromLocation();
   useEffect(() => {
-    document.documentElement.dataset.theme = localStorage.getItem('nps-theme') || 'light';
     void request<Options>(base + '/api/v1/ip/register/options').then(setOptions).catch(error => setError(error.message));
   }, [base]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('nps-theme', theme);
+  }, [theme]);
   return options ? <IPRegistration discovery={{
     routes: { ip_register: base + '/ip/register', captcha_new: base + '/captcha/new' },
     features: options,
-  }} loginURL={options.login_url} /> : <p role="status">{error}</p>;
+  }} loginURL={options.login_url} initialIP={options.ip} theme={theme}
+    onThemeChange={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} /> : <p role="status">{error}</p>;
 }

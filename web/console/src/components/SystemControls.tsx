@@ -1,7 +1,8 @@
 import { AlertCircle, CheckCircle2, Download, FileUp, Upload, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { actionRequest, pageData } from '../lib/api';
+import { actionRequest, consoleFetch, pageData } from '../lib/api';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
+import { useDraft, useSaveShortcut } from '../lib/draft';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
@@ -13,6 +14,8 @@ type ActionProps = { discovery: Discovery; actions: Map<string, ActionEntry>; no
 
 export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
   const { t } = useI18n();
+  const globalForm = useRef<HTMLFormElement>(null);
+  const [baseline, setBaseline] = useState('');
   const [data, setData] = useState<AnyRecord>();
   const [file, setFile] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -23,8 +26,19 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
   const [confirm, setConfirm] = useState<{ label: string; message: string; run: () => Promise<unknown>; refresh?: boolean }>();
   const [transferResult, setTransferResult] = useState<{ message: string; error?: boolean }>();
   const [reload, setReload] = useState<AnyRecord>();
-  async function load() {
-    setData(await pageData(discovery, 'global/index'));
+  const signature = (value: AnyRecord) => JSON.stringify([
+    value.globalIpListPriority || 0, value.globalMaxConn || 0, value.globalRateLimit || 0, value.globalBlackIpList || '', value.globalWhiteIpList || '',
+  ].map(String));
+  const dirty = !!data && signature(data) !== baseline;
+  useDraft(dirty);
+  useSaveShortcut(() => globalForm.current?.requestSubmit(), !!data && !busy && !confirm && actions.has('global:save'));
+  async function load(preserve = false) {
+    const next = await pageData(discovery, 'global/index');
+    if (preserve) setData(previous => previous && ({ ...previous, geo: next.geo }));
+    else {
+      setBaseline(signature(next));
+      setData(next);
+    }
   }
   useEffect(() => { void load().catch(error => notify(error.message, 'error')); }, [discovery, notify]);
   useLayoutEffect(() => {
@@ -39,7 +53,7 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     setBusy(true);
     try {
       await operation();
-      if (refresh) await load();
+      if (refresh) await load(dirty);
     } catch (error) { notify((error as Error).message, 'error'); }
     finally { setBusy(false); setConfirm(undefined); }
   }
@@ -53,7 +67,7 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     setExporting(true);
     setTransferResult(undefined);
     try {
-      const response = await fetch(exportConfig.path, { credentials: 'same-origin', cache: 'no-store' });
+      const response = await consoleFetch(exportConfig.path, { credentials: 'same-origin', cache: 'no-store' });
       const filename = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1];
       if (!response.ok || !filename || !response.headers.get('content-type')?.startsWith('application/json')) {
         throw new Error(t('导出配置失败'));
@@ -76,21 +90,26 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     }}><Download />{t(exporting ? '正在导出…' : '导出配置')}</a>;
   return <div className="page-enter">
     <header className="page-header"><h1>{t('全局设置')}</h1></header>
-    <form className="panel editor-group" onSubmit={event => {
+    <form ref={globalForm} className="panel editor-group" onSubmit={event => {
       event.preventDefault();
       const form = Object.fromEntries(new FormData(event.currentTarget));
-      void run(async () => notify((await actionRequest(actions, 'global', 'save', {}, form)).msg));
+      if (busy || !actions.has('global:save')) return;
+      void run(async () => {
+        notify((await actionRequest(actions, 'global', 'save', {}, form)).msg);
+        setBaseline(signature(data));
+        await load();
+      }, false);
     }}>
       <h2>{t('访问控制和配额')}</h2>
       <div className="form-grid">
         <SinglePicker field name="globalIpListPriority" label={t('名单优先级')} value={String(data.globalIpListPriority || 0)}
           options={[{ value: '0', label: t('黑名单优先') }, { value: '1', label: t('白名单优先') }]}
-          onChange={value => change('globalIpListPriority', value)} />
+          disabled={busy} onChange={value => change('globalIpListPriority', value)} />
         {['globalMaxConn', 'globalRateLimit'].map((key, i) => <label className="field" key={key}>{t(i ? '速率上限（KB/s）' : '最大连接数')}
-          <input name={key} min="0" type="number" value={data[key] || 0} onChange={event => change(key, event.target.value)} />
+          <input name={key} min="0" type="number" disabled={busy} value={data[key] || 0} onChange={event => change(key, event.target.value)} />
         </label>)}
         {['globalBlackIpList', 'globalWhiteIpList'].map((key, i) => <label className="field full" key={key}>{t(i ? 'IP 白名单' : 'IP 黑名单')}
-          <textarea name={key} value={data[key] || ''} onChange={event => change(key, event.target.value)} rows={5} />
+          <textarea name={key} disabled={busy} value={data[key] || ''} onChange={event => change(key, event.target.value)} rows={5} />
         </label>)}
       </div>
       <button type="submit" className="btn primary" disabled={busy || !actions.has('global:save')}>{t('保存')}</button>
@@ -107,7 +126,9 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     {actions.has('global:update_geo') && <section className="panel editor-group">
       <h2>{t('地理数据库')}</h2>
       {(data.geo?.Files || []).map((entry: AnyRecord) => <div className="geo-setting" key={entry.Name}>
-        <div><strong>{entry.Name}</strong><span>{entry.Version || '—'}</span></div>
+        <div><strong>{entry.Name}</strong><span>{entry.Exists
+          ? [entry.Version, entry.ModTime, `${entry.Size} B`].filter(Boolean).join(' · ')
+          : t('文件缺失')}</span></div>
         <button className="btn" disabled={busy} onClick={() => setConfirm({ label: t('更新地理数据库'), message: entry.Name,
           run: async () => notify((await actionRequest(actions, 'global', 'update_geo', { name: entry.Name })).msg) })}>{t('更新')}</button>
       </div>)}

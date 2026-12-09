@@ -179,7 +179,7 @@ func registerSessionSupportRoutes(group *gin.RouterGroup, state *State) {
 	api := group.Group("/api/v1")
 	api.GET("/captcha/new", framework.CaptchaNewHandler(joinBase(cfg.Web.BaseURL, "/api/v1")))
 	api.GET("/captcha/:id", framework.CaptchaImageHandler())
-	registerIPRegistrationOptions(api, cfg, joinBase(cfg.Web.BaseURL, "/"))
+	registerIPRegistrationOptions(api, state, joinBase(cfg.Web.BaseURL, "/"))
 }
 
 func registerProtectedRoutes(group *gin.RouterGroup, state *State, legacy bool) {

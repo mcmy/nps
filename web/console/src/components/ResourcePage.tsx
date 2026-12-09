@@ -1,15 +1,17 @@
-import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, Edit3, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
 import { copyText } from '../lib/clipboard';
-import { creatableTunnelModes, proxyMode, tunnelModeOptions, type ResourceSpec } from '../lib/resources';
+import { creatableTunnelModes, pipeColumns, proxyMode, tunnelModeOptions, type ResourceSpec, type ResourceColumn } from '../lib/resources';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery, ResourceList } from '../lib/types';
+import Pagination, { readPageSize } from './Pagination';
 import ColumnPicker from './ColumnPicker';
 import ClientPicker from './ClientPicker';
 import SinglePicker from './SinglePicker';
+import HostInheritance from './HostInheritance';
 import HostRoutes from './HostRoutes';
-import LaunchEditor from './LaunchEditor';
+import LaunchEditor, { LaunchSummary } from './LaunchEditor';
 import ResourceEditor, { type ResourceTool } from './ResourceEditor';
 import { ConfirmDialog, Drawer } from './Overlay';
 import RefreshControls from './RefreshControls';
@@ -37,6 +39,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const [hostClients, setHostClients] = useState<AnyRecord[]>([]);
   const [traffic, setTraffic] = useState<AnyRecord>();
   const [locateID, setLocateID] = useState(0);
+  const [routeRevision, setRouteRevision] = useState(0);
   const [dragID, setDragID] = useState(0);
   const performing = useRef(false);
   const listRequest = useRef(0);
@@ -53,16 +56,19 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const [live, setLive] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [columnKeys, setColumnKeys] = useState<string[]>(() => {
-    const defaults = spec.columns.map(column => column.key);
+    const defaults = spec.columns.filter(column => !column.optional).map(column => column.key);
+    const available = spec.columns.map(column => column.key);
     try {
       const stored = JSON.parse(localStorage.getItem('nps-columns-' + spec.resource) || 'null');
-      const valid = Array.isArray(stored) ? defaults.filter(key => stored.includes(key)) : [];
+      const keys = Array.isArray(stored) ? [...stored, ...spec.resource === 'tunnels' ? ['status', 'client_connected'] :
+        spec.resource === 'hosts' ? ['client_connected'] : []] : stored?.keys;
+      const valid = Array.isArray(keys) ? available.filter(key => keys.includes(key)) : [];
       return valid.length ? valid : defaults;
     } catch { return defaults; }
   });
   const columns = spec.columns.filter(column => columnKeys.includes(column.key));
-  const [page, setPage] = useState(Number(initialQuery.get('page') || 1) || 1);
-  const [pageSize, setPageSize] = useState(Number(initialQuery.get('limit') || 25) || 25);
+  const [page, setPage] = useState(readPage(initialQuery));
+  const [pageSize, setPageSize] = useState(readPageSize(initialQuery.get('limit')));
   const [total, setTotal] = useState(0);
   const [sort, setSort] = useState(initialQuery.get('sort') || '');
   const [order, setOrder] = useState(initialQuery.get('order') || 'asc');
@@ -81,11 +87,15 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     const generation = ++listRequest.current;
     if (!silent && !preserveRows) setLoading(true);
     try {
-      const localFilter = spec.resource === 'hosts';
+      const grouped = spec.resource === 'hosts';
+      const services = spec.resource === 'tunnels' && tunnelMode === 'service';
+      const localSort = sort.startsWith('local:') || services;
+      const all = grouped || localSort || spec.resource === 'clients' && !discovery.session.is_admin;
+      const localFilter = grouped || services;
       const offset = (page - 1) * pageSize;
-      const params = new URLSearchParams({ offset: String(localFilter ? 0 : offset), limit: String(localFilter ? 0 : pageSize), order });
+      const params = new URLSearchParams({ offset: String(all ? 0 : offset), limit: String(all ? 0 : pageSize), order });
       if (search.trim() && !localFilter) params.set('search', search.trim());
-      if (sort || localFilter) params.set('sort', sort || 'route');
+      if (!localSort && (sort || grouped)) params.set('sort', sort || 'route');
       if (clientFilter && (spec.resource === 'tunnels' || spec.resource === 'hosts')) params.set('client_id', clientFilter);
       if (spec.resource === 'tunnels') params.set('type', tunnelMode || 'all');
       const data = await request<ResourceList | AnyRecord[]>(`${entry.path}?${params}`, { method: entry.method });
@@ -96,7 +106,12 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       if (spec.resource === 'clients') setTraffic(Array.isArray(data) ? undefined : (data as AnyRecord).traffic);
       const list = Array.isArray(data) ? data : Array.isArray(data.items) ? data.items : Array.isArray((data as AnyRecord).rows) ? (data as AnyRecord).rows : [];
       const rows: AnyRecord[] = list.filter(Boolean).map((item: AnyRecord) => adaptLegacyItem(spec.resource, normalizeLegacyKeys(item) as AnyRecord));
-      if (localFilter) {
+      if (localSort || all && spec.resource === 'clients' && sort) {
+        const column = spec.columns.find(column => sortFieldForResource(spec.resource, column) === sort);
+        if (column) sortRows(rows, column, order);
+      }
+      const end = pageSize ? offset + pageSize : undefined;
+      if (grouped) {
         const query = search.trim().toLowerCase();
         if (!clientFilter) setHostClients([...new Map(rows.filter(row => row.client).map(row => [row.client.id, row.client])).values()]);
         const matches = rows.filter(item => (!hostOnline || !!item.client?.is_connect === (hostOnline === 'online'))
@@ -109,17 +124,20 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           if (!sites.has(name)) sites.set(name, []);
           sites.get(name)!.push(row);
         }
-        const visibleSites = [...sites.values()].slice(offset, offset + pageSize);
+        const visibleSites = [...sites.values()].slice(offset, end);
         setItems(visibleSites.flatMap(rows => sort ? rows : rows.sort((a, b) => (a.effective_rank || 0) - (b.effective_rank || 0))));
         setTotal(sites.size);
       } else {
-        setItems(rows);
-        setTotal(Array.isArray(data) ? list.length : Number(data.total ?? list.length));
+        const query = search.trim().toLowerCase();
+        const matches = services && query ? rows.filter(row => [row.remark, row.target, row.service_kind]
+          .some(value => String(value ?? '').toLowerCase().includes(query))) : rows;
+        setItems(all ? matches.slice(offset, end) : matches);
+        setTotal(all || Array.isArray(data) ? matches.length : Number(data.total ?? list.length));
       }
       if (!silent) setSelected(new Set());
     } catch (error) { if (!silent && generation === listRequest.current) notify((error as Error).message, 'error'); }
     finally { if (generation === listRequest.current) setLoading(false); }
-  }, [actions, clientFilter, hostOnline, hostEnabled, tunnelMode, notify, order, page, pageSize, search, sort, spec.resource]);
+  }, [actions, clientFilter, discovery.session.is_admin, hostOnline, hostEnabled, tunnelMode, notify, order, page, pageSize, search, sort, spec]);
 
   useLayoutEffect(() => {
     const previous = focusedBeforeRefresh.current;
@@ -139,8 +157,8 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       setClientFilter(query.get('client_id') || '');
       setModeFilter(query.get('mode') || '');
       setSearch(query.get('search') || '');
-      setPage(Number(query.get('page')) || 1);
-      setPageSize(Number(query.get('limit')) || 25);
+      setPage(readPage(query));
+      setPageSize(readPageSize(query.get('limit')));
       setSort(query.get('sort') || '');
       setOrder(query.get('order') || 'asc');
     }
@@ -152,7 +170,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 5000);
     return () => window.clearInterval(timer);
   }, [live, load, refreshing, tool, details, qrClient, confirm]);
-  useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify(columnKeys)); }, [columnKeys, spec.resource]);
+  useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify({ keys: columnKeys })); }, [columnKeys, spec.resource]);
   useEffect(() => {
     if (!locateID || loading || tool || details) return;
     const row = document.getElementById(`resource-${locateID}`);
@@ -179,7 +197,6 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const localClient = (item: AnyRecord) => spec.resource === 'clients' && discovery.session.is_admin && resourceID(item) < 0 && !item.read_only;
   const canChangeStatus = (item: AnyRecord) => has('status') &&
     (mutable(item) || localClient(item) && resourceID(item) === -1 && !item.no_store);
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const orderRoutes = spec.resource === 'hosts' && has('move') && !search && !hostOnline && !hostEnabled && !clientFilter;
 
   async function alterRoute(action: 'move' | 'exclude', id: number, params: AnyRecord, steps = 1) {
@@ -188,18 +205,19 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     setBusy(true);
     try {
       for (let step = 0; step < steps; step++) await actionRequest(actions, 'hosts', action, { id }, params);
-      setLocateID(id);
+      if (action === 'move') setLocateID(id);
+      setRouteRevision(value => value + 1);
     } catch (error) { notify((error as Error).message, 'error'); }
     finally {
-      await load();
+      await load(false, true);
       performing.current = false;
       setBusy(false);
     }
   }
 
-  function toggleSort(key: string) {
+  function toggleSort(column: ResourceColumn) {
     setPage(1);
-    const field = sortFieldForResource(spec.resource, key);
+    const field = sortFieldForResource(spec.resource, column);
     if (sort === field) setOrder(value => value === 'asc' ? 'desc' : 'asc');
     else { setSort(field); setOrder('asc'); }
   }
@@ -210,6 +228,18 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   function openEditor(editor: ResourceTool) {
     setDetails(null);
     setTool(editor);
+  }
+
+  function locateRoute(id: number) {
+    if (!items.some(item => item.id === id)) {
+      setClientFilter('');
+      setHostEnabled('');
+      setHostOnline('');
+      setSearch(String(id));
+      setPage(1);
+    }
+    setLocateID(id);
+    setTool(null);
   }
 
   function openItem(item: AnyRecord) {
@@ -227,7 +257,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     try {
       for (const [index, item] of targets.entries()) {
         const settled = isEnabled(item, spec.resource);
-        if (batch && (!mutable(item) || action === 'start' && settled === true || action === 'stop' && settled === false && item.status !== true)) {
+        if (batch && (!mutable(item) || action === 'start' && settled === true || action === 'stop' && settled === false)) {
           skipped++;
           continue;
         }
@@ -306,6 +336,14 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const selectedItems = items.filter(item => selected.has(Number(item.id)));
   const selectable = items.filter(mutable);
   const allFilteredSelected = selectable.length > 0 && selectable.every(item => selected.has(Number(item.id)));
+  function selectPageRows(checked: boolean) {
+    const next = new Set(selected);
+    for (const item of selectable) {
+      if (checked) next.add(Number(item.id));
+      else next.delete(Number(item.id));
+    }
+    setSelected(next);
+  }
   const pingable = items.filter(item => item.is_connect && resourceID(item) > 0);
 
   return <div className={`page-enter resource-page resource-${spec.resource}`}>
@@ -348,6 +386,15 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           options={[{ value: '', label: t('全部启用状态') }, { value: 'enabled', label: t('已启用') }, { value: 'disabled', label: t('已停用') }]}
           onChange={value => { setHostEnabled(value); setPage(1); }} />
       </>}
+      <div className="mobile-list-controls">
+        {canBatch && <label><input type="checkbox" aria-label={t('选择全部')} checked={allFilteredSelected} onChange={event => selectPageRows(event.target.checked)} /> {t('选择全部')}</label>}
+        <SinglePicker label={t('排序方式')} value={sort} options={[{ value: '', label: t('默认顺序') },
+          ...columns.map(column => ({ value: sortFieldForResource(spec.resource, column), label: t(column.label) }))]}
+          onChange={value => { setSort(value); setOrder('asc'); setPage(1); }} />
+        {sort && <button className="btn" type="button" onClick={() => { setOrder(value => value === 'asc' ? 'desc' : 'asc'); setPage(1); }}>
+          {order === 'asc' ? <ArrowUp /> : <ArrowDown />}{t(order === 'asc' ? '升序' : '降序')}
+        </button>}
+      </div>
       <span className="toolbar-count">{loading ? t('载入中') : `${total} ${t('项')}`}</span></div>
     {canBatch && selectedItems.length > 0 && <div className="bulk-bar"><strong>{selectedItems.length} {t('项已选择')}</strong><div className="bulk-actions">
       {(has('status') || has('start') && has('stop')) && <><button className="btn" onClick={() => askBatch('start')}><Play />{t('启动')}</button><button className="btn" onClick={() => askBatch('stop')}><Square />{t('停止')}</button></>}
@@ -355,7 +402,8 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       {has('delete') && <button className="btn danger" onClick={() => askBatch('delete')}><Trash2 />{t('删除')}</button>}
       <button className="icon-btn" onClick={() => setSelected(new Set())} title={t('取消选择')} aria-label={t('取消选择')}><X /></button>
     </div></div>}
-    <div className="table-wrap"><table><thead><tr>{canBatch && <th className="select-cell"><input type="checkbox" aria-label={t('选择全部')} checked={allFilteredSelected} onChange={event => { const next = new Set(selected); for (const item of selectable) event.target.checked ? next.add(Number(item.id)) : next.delete(Number(item.id)); setSelected(next); }} /></th>}{columns.map(column => <th key={column.key}><button className="sort-button" type="button" onClick={() => toggleSort(column.key)}>{t(column.label)}{sort === sortFieldForResource(spec.resource, column.key) && (order === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}</button></th>)}<th aria-label={t('操作')} /></tr></thead><tbody>
+    <div className="table-wrap resource-table"><table><thead><tr>{canBatch && <th className="select-cell"><input type="checkbox" aria-label={t('选择全部')} checked={allFilteredSelected} onChange={event => selectPageRows(event.target.checked)} /></th>}{columns.map(column => <th key={column.key} aria-sort={sort === sortFieldForResource(spec.resource, column) ? order === 'asc' ? 'ascending' : 'descending' : undefined}><button className="sort-button" type="button"
+      title={column.kind === 'pipe' ? t('按首条管道排序') : undefined} onClick={() => toggleSort(column)}>{t(column.label)}{sort === sortFieldForResource(spec.resource, column) && (order === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}</button></th>)}<th aria-label={t('操作')} /></tr></thead><tbody>
       {loading ? Array.from({ length: 6 }, (_, index) => <tr key={index}>{[...(canBatch ? [{ key: '_select' }] : []), ...columns, { key: '_action' }].map(column => <td key={column.key}><div className="skeleton">loading</div></td>)}</tr>) : [...groups].map(([site, rows]) => {
         const peers = orderRoutes ? rows.filter(row => row.location_kind === 'regex').sort((a, b) => a.regex_rank - b.regex_rank) : [];
         const schemes = new Set(rows.map(row => row.scheme));
@@ -366,13 +414,17 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           {siteLink && <a className="btn" href={siteLink} target="_blank" rel="noreferrer">{t('打开站点')}</a>}
           {has('create') && <button className="btn" onClick={() => openEditor({ kind: 'create', host: rows[0].host, clientID: clientFilter, scheme: rows[0].scheme })}>{t('添加该站点路由')}</button>}
           {has('match') && <button className="btn" onClick={() => { setRouteHost(rows[0].host); setTool({ kind: 'routes', scheme: rows[0].scheme }); }}>{t('路由与继承')}</button>}
-        </div></th></tr>}
+        </div>{has('match') && !site.startsWith('*') && <HostInheritance actions={actions} host={rows[0].host}
+          scheme={rows[0].scheme} clientID={clientFilter} revision={routeRevision} busy={busy} onLocate={locateRoute}
+          onOverride={(scheme, location) => openEditor({ kind: 'create', host: rows[0].host, scheme, location, clientID: clientFilter })}
+          onExclude={(id, host, exclude) => void alterRoute('exclude', id, { host, exclude })} />}
+        </th></tr>}
         {rows.map(item => {
           const peer = peers.indexOf(item);
           const dragged = dragID ? peers.findIndex(row => row.id === dragID) : -1;
           const routeLink = site && siteURL(site, item.scheme, network, item.location);
           const expanded = expandedClients.has(item.id);
-          return <Fragment key={item.id}><tr id={`resource-${item.id}`} tabIndex={-1} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined}
+          return <Fragment key={item.mode === 'service' ? `${item.client_id}/${item.service_kind}/${item.service_name}` : item.id}><tr id={`resource-${item.id}`} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined} tabIndex={-1}
             onDragOver={peer >= 0 ? event => {
               if (event.dataTransfer.types.includes(routeDragType)) event.preventDefault();
             } : undefined}
@@ -399,7 +451,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         {spec.resource === 'clients' && (has('qrcode') || has('qrcode_generate')) && <button className="icon-btn" title={t('二维码')} aria-label={t('二维码')} onClick={() => setQRClient(item)}><QrCode /></button>}
         {spec.resource === 'clients' && mutable(item) && has('kick') && item.is_connect && <button className="icon-btn" title={t('强制下线')} aria-label={t('强制下线')} onClick={() => ask(item, 'kick')}><Unplug /></button>}
         {spec.resource === 'clients' && mutable(item) && has('upgrade') && item.can_update && <button className="btn" onClick={() => ask(item, 'upgrade')}>{t('升级客户端')}</button>}
-        {(spec.resource === 'clients' && item.id > 0 || spec.resource === 'tunnels' && item.mode === 'secret') &&
+        {launchAvailable(discovery, spec.resource, item) &&
           <button className="icon-btn" aria-label={t('连接命令')} title={t('连接命令')} onClick={() => setTool({ kind: 'launch', id: item.id })}><Terminal /></button>}
         {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme, location: routeSamplePath(item.location) }); }}>{t('路由')}</button>}
         {routeLink && <a className="btn" href={routeLink} target="_blank" rel="noreferrer">{t('打开路由')}</a>}
@@ -423,10 +475,13 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
             {has('exclude') && <button className="btn" disabled={busy} onClick={() => void alterRoute('exclude', item.id, { host, exclude: false })}>{t('恢复继承')}</button>}
           </li>)}</ul>}
         </details>}
-        {spec.resource === 'clients' && <>{copy('复制验证密钥', item.verify_key)}{copy('复制地址', item.addr)}</>}
+        {spec.resource === 'clients' && <>{copy('复制验证密钥', !item.no_store && item.verify_key)}{copy('复制地址', item.addr)}</>}
         {spec.resource === 'tunnels' && <>
           {copy('复制入口地址', ['tcp', 'udp'].includes(item.mode) && tunnelAddress(item, network.ip))}
-          {copy('复制目标', item.target)}{copy('复制识别密钥', item.password)}{copy('复制验证密钥', item.client?.verify_key)}
+          {copy('复制目标', item.target)}{copy('复制识别密钥', item.mode === 'secret' && item.password)}
+          {copy('复制验证密钥', !item.client?.no_store && item.client?.verify_key)}
+          {item.mode === 'tcp' && item.run_status && tunnelTestURL(item, network.ip) &&
+            <a className="btn" href={tunnelTestURL(item, network.ip)} target="_blank" rel="noreferrer">{t('打开 TCP 入口')}</a>}
         </>}
         {has('ping') && item.is_connect && resourceID(item) > 0 && <button className="btn" title={t('测试延迟')} aria-label={t('测试延迟')} disabled={pingResults[resourceID(item)] === '…'} onClick={() => void ping(item)}>
           <Activity />{pingResults[resourceID(item)] || ''}</button>}
@@ -437,22 +492,18 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         {!has('update') && !has('delete') && <MoreHorizontal />}
       </div></td></tr>
           {spec.resource === 'clients' && <tr className="client-info-row" id={`client-info-${item.id}`} hidden={!expanded}>
-            <td colSpan={columns.length + (canBatch ? 2 : 1)}><dl className="detail-grid">
-              <DetailRow label={t('备注')} value={item.remark || '—'} />
-              <DetailRow label={t('版本')} value={item.version || '—'} />
-              <DetailRow label={t('地址')} value={item.addr || '—'} />
-              <DetailRow label={t('累计流量')} value={formatBytes(item.total_bytes)} />
-            </dl></td>
+            <td colSpan={columns.length + (canBatch ? 2 : 1)}>
+              {expanded && <><ResourceMetrics item={item} spec={spec} includeIdentity={false} /><ClientDiagnostics item={item} /></>}
+            </td>
           </tr>}
           </Fragment>;
         })}
       </Fragment>;
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
-    <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><div className="page-size"><span>{t('每页')}</span><SinglePicker label={t('每页')} value={String(pageSize)}
-      options={[10, 25, 50, 100].map(size => ({ value: String(size), label: String(size) }))}
-      onChange={value => { setPageSize(Number(value)); setPage(1); }} /></div><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ChevronLeft /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ChevronRight /></button></div>
-    {details && <ResourceDetails spec={spec} initial={details} actions={actions}
+    <Pagination page={page} size={pageSize} total={total} loading={loading} setPage={setPage} setSize={setPageSize} />
+    {details && <ResourceDetails discovery={discovery} spec={spec} initial={details} actions={actions}
+      allowToggle={mutable(details)}
       allowClear={has('clear') && (mutable(details) || localClient(details))}
       allowEdit={has('update') && (mutable(details) || localClient(details))}
       notify={notify} onChanged={() => void load(false, true)} onClose={() => setDetails(null)}
@@ -462,50 +513,41 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       <ResourceEditor tool={tool} resource={spec.resource} discovery={discovery} actions={actions}
         notify={notify} onClose={() => setTool(null)} onSaved={() => {
           setTool(null);
+          if (spec.resource === 'hosts') setRouteRevision(value => value + 1);
           void load(false, true);
         }} />}
     {tool?.kind === 'routes' && <HostRoutes actions={actions} hostname={routeHost} scheme={tool.scheme} initialPath={tool.location}
-      clientID={clientFilter} onChanged={() => void load()} onClose={() => setTool(null)}
+      clientID={clientFilter} onChanged={() => { setRouteRevision(value => value + 1); void load(false, true); }} onClose={() => setTool(null)}
       onOverride={(host, scheme, location) => { setTool(null); openEditor({ kind: 'create', host, scheme, location, clientID: clientFilter }); }}
-      onLocate={id => {
-        if (!items.some(item => item.id === id)) {
-          setHostEnabled('');
-          setHostOnline('');
-          setSearch(String(id));
-          setPage(1);
-        }
-        setLocateID(id);
-        setTool(null);
-      }} />}
+      onLocate={locateRoute} />}
     {tool?.kind === 'launch' && <LaunchEditor resource={spec.resource} discovery={discovery} actions={actions} id={tool.id!} notify={notify} onClose={() => setTool(null)} />}
     {qrClient && <ClientQRCodeDrawer item={qrClient} actions={actions} onClose={() => setQRClient(null)} notify={notify} />}
     {confirm && <ConfirmDialog title={confirm.title} message={batchProgress ? t('处理中') + ' ' + batchProgress : confirm.message} danger={confirm.danger} busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void runAction()} />}
   </div>;
 }
 
-function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify, onChanged, onLaunch, onEdit, onClose }: {
-  spec: ResourceSpec; initial: AnyRecord; actions: Map<string, ActionEntry>; notify: Props['notify'];
-  allowClear: boolean; allowEdit: boolean;
+function ResourceDetails({ discovery, spec, initial, actions, allowClear, allowEdit, allowToggle, notify, onChanged, onLaunch, onEdit, onClose }: {
+  discovery: Discovery; spec: ResourceSpec; initial: AnyRecord; actions: Map<string, ActionEntry>; notify: Props['notify'];
+  allowClear: boolean; allowEdit: boolean; allowToggle: boolean;
   onChanged: () => void; onLaunch: () => void; onEdit: () => void; onClose: () => void;
 }) {
   const { t } = useI18n();
   const [item, setItem] = useState(initial);
   const [switches, setSwitches] = useState<AnyRecord>({});
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     if (!actions.has(spec.resource + ':read') || spec.resource === 'tunnels' && (initial.generated || initial.read_only || initial.mode === 'service')) return;
     let current = true;
     void actionRequest(actions, spec.resource, 'read', { id: initial.id })
       .then(data => {
         if (!current || !data) return;
-        setItem(adaptLegacyItem(spec.resource, normalizeLegacyKeys(data) as AnyRecord));
+        setItem(adaptLegacyItem(spec.resource, { ...initial, ...normalizeLegacyKeys(data) as AnyRecord }));
         setSwitches({});
       })
       .catch(error => { if (current) notify((error as Error).message, 'error'); });
     return () => { current = false; };
-  }, [actions, initial, notify, spec.resource]);
-  const canLaunch = spec.resource === 'clients' && item.id > 0 || spec.resource === 'tunnels' && item.mode === 'secret';
-  const fields = ['verify_key', 'local_addr', 'install_id', 'platform', 'version', 'last_online_time', 'service_kind',
-    'target_type', 'location_kind', 'effective_rank', 'regex_rank', 'inherited_by', 'now_conn', 'upload_rate', 'download_rate'];
+  }, [actions, initial, notify, refresh, spec.resource]);
+  const canLaunch = launchAvailable(discovery, spec.resource, item);
   const [pending, setPending] = useState(false);
   const [clear, setClear] = useState<{ mode: string; label: string }>();
   async function clearLimit() {
@@ -513,6 +555,7 @@ function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify
     setPending(true);
     try {
       notify((await actionRequest(actions, spec.resource, 'clear', { id: item.id }, { mode: clear.mode })).msg);
+      setRefresh(value => value + 1);
       onChanged();
     } catch (error) { notify((error as Error).message, 'error'); }
     finally { setPending(false); setClear(undefined); }
@@ -521,7 +564,7 @@ function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify
     [['http', 'http_proxy', '启用 HTTP 代理'], ['socks5', 'socks5_proxy', '启用 SOCKS5']] : [];
   const clearModes: Array<[string, string]> = [['flow', '重置流量'], ['flow_limit', '清除流量上限'], ['time_limit', '清除到期限制']];
   if (spec.resource === 'clients') clearModes.push(['rate_limit', '清除速率上限'], ['conn_limit', '清除连接数限制'], ['tunnel_limit', '清除隧道数限制']);
-  const canToggle = toggleModes.length > 0 && actions.has(spec.resource + ':start') && actions.has(spec.resource + ':stop');
+  const canToggle = allowToggle && toggleModes.length > 0 && actions.has(spec.resource + ':start') && actions.has(spec.resource + ':stop');
   return <Drawer title={t('配置详情')} subtitle={`${t(spec.title)} #${item.id}`} onClose={onClose} busy={pending} footer={<>
     <button className="btn" disabled={pending} onClick={onClose}>{t('关闭')}</button>
     {canLaunch && <button className="btn" disabled={pending} onClick={onLaunch}>{t('连接命令')}</button>}
@@ -543,25 +586,167 @@ function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify
       {allowClear && clearModes.map(([mode, label]) => <button className="control-item" key={mode} disabled={pending}
         onClick={() => setClear({ mode, label })}><span>{t(label)}</span><RotateCcw /></button>)}
     </div></section>}
-    <section className="detail-section"><h3>{t('运行状态')}</h3>
-    <dl className="detail-grid">{spec.columns.map(column => <DetailRow key={column.key} label={t(column.label)}
-      value={renderCell(item, column.key, column.kind, t)} />)}
-      {fields.filter(key => item[key] !== undefined && item[key] !== '').map(key => <DetailRow key={key} label={t(key)} value={String(item[key])} />)}
-      {spec.resource === 'hosts' && item.scheme !== 'http' && <DetailRow label={t('HTTPS 模式')}
-        value={t(item.https_just_proxy ? 'TLS 透传' : item.tls_offload ? 'TLS 卸载' : 'HTTPS 反向代理')} />}
-    </dl>
-    </section>
+    <ResourceMetrics item={item} spec={spec} />
+    <ResourceConfiguration item={item} spec={spec} discovery={discovery} notify={notify} />
+    <RouteWarnings entries={item.route_warnings} />
+    {spec.resource === 'clients' && <ClientDiagnostics item={item} />}
+    {canLaunch && <LaunchSummary discovery={discovery} resource={spec.resource} id={item.id} notify={notify} onEdit={onLaunch} />}
     {clear && <ConfirmDialog title={t(clear.label)} message={`${t(spec.title)} #${item.id}`} busy={pending}
       onCancel={() => setClear(undefined)} onConfirm={() => void clearLimit()} />}
-    <RouteWarnings entries={item.route_warnings} />
-    {item.connection_history && <details className="editor-group"><summary>{t('连接历史')}</summary>
-      <pre className="console-output">{JSON.stringify(item.connection_history, null, 2)}</pre></details>}
-    {item.link && <details className="editor-group"><summary>{t('连接详情')}</summary>
-      <pre className="console-output">{JSON.stringify(item.link, null, 2)}</pre></details>}
-    {item.shaped && <details className="editor-group"><summary>{t('流量整形')}</summary>
-      <pre className="console-output">{JSON.stringify(item.shaped, null, 2)}</pre></details>}
     </div>
   </Drawer>;
+}
+
+function ResourceMetrics({ item, spec, includeIdentity = true }: { item: AnyRecord; spec: ResourceSpec; includeIdentity?: boolean }) {
+  const { t } = useI18n();
+  const columns = spec.columns.filter(column => column.kind !== 'pipe' &&
+    (item.mode === 'secret' ? column.key !== 'service_total_bytes' : !['direct_flow', 'relay_flow'].includes(column.key)) &&
+    (spec.resource !== 'clients' || !['id', 'remark'].includes(column.key)) &&
+    (spec.resource !== 'clients' || !includeIdentity || !['addr', 'local_addr'].includes(column.key)));
+  return <section className="detail-section"><h3>{t('运行状态')}</h3>
+    <dl className="detail-grid">{columns.map(column => <DetailRow key={column.key}
+      label={t(column.label)}
+      value={renderCell(item, column.key, column.kind, t)} />)}</dl>
+  </section>;
+}
+
+function ResourceConfiguration({ item, spec, discovery, notify }: {
+  item: AnyRecord; spec: ResourceSpec; discovery: Discovery; notify: Props['notify'];
+}) {
+  const { t } = useI18n();
+  const client = spec.resource === 'clients';
+  const host = spec.resource === 'hosts';
+  const cnf = client ? item.cnf : item.client?.cnf;
+  const target = item.target_settings || {};
+  const yesNo = (value: unknown) => t(value ? '是' : '否');
+  const configured = (value: unknown) => t(value ? '已配置' : '未配置');
+  const rows: Array<[string, unknown]> = [
+    ['IP 白名单', item.white_ip_list], ['IP 黑名单', item.black_ip_list],
+    ['名单优先级', t(item.ip_list_priority === 1 ? '白名单优先' : '黑名单优先')],
+    ['仅允许已登记 IP', yesNo(item.registered_only)],
+    ['加密', cnf && yesNo(cnf.crypt)],
+    ['压缩', item.compress || (cnf?.compress ? cnf.compress_alg || 'snappy' : t('已停用'))],
+    ['代理认证', configured(cnf?.u || cnf?.p || item.user_auth?.content || item.multi_account?.content)],
+  ];
+  if (client) rows.push(
+    ['创建时间', item.create_time], ['最后在线', item.last_online_time], ['本地地址', item.local_addr],
+    ['安装 ID', item.install_id], ['平台', item.platform], ['连接协议', item.mode],
+    ['允许通过配置文件连接', yesNo(item.config_conn_allow)], ['Web 登录用户名', item.web_user_name],
+    ['流量整形', discovery.features.shaping_enabled ? yesNo(cnf?.shaping) : undefined],
+    ['验证密钥', !item.no_store && item.verify_key || undefined],
+  );
+  else rows.push(
+    ['目标连接来源', t(target.local_proxy ? '由服务端连接' : '由客户端连接')],
+    ['Proxy Protocol', target.proxy_protocol ?? 0],
+    ['目标协议', host ? (item.target_is_https ? 'HTTPS' : 'HTTP') : item.target_type],
+    ['服务类型', item.service_kind], ['虚拟服务状态', item.service_down ? t('虚拟服务离线') : undefined],
+    ['中继策略', item.mode === 'secret' ? t(item.no_relay ? '仅允许直连' : '允许中继') : undefined],
+    ['目标访问规则', item.dest_acl_mode ? t(item.dest_acl_mode === 1 ? '白名单' : '黑名单') : undefined],
+    ['目标访问列表', item.dest_acl_mode ? item.dest_acl_rules : undefined],
+  );
+  if (host) {
+    rows.push(
+      ['路由类型', item.location_kind], ['路径改写', item.path_template], ['优先级', item.priority],
+      ['请求头改写', publicHeaders(item.header_change)], ['响应头改写', publicHeaders(item.resp_header_change)],
+      ['Host 改写', item.host_change], ['重定向地址', item.redirect_url],
+      ['自动 CORS', yesNo(item.auto_cors)], ['兼容模式', yesNo(item.compat_mode)],
+      ['继承到子域名', yesNo(item.subtree)], ['排除继承', item.subtree_exclude],
+    );
+    if (item.scheme !== 'http') rows.push(
+      ['HTTPS 模式', t(item.https_just_proxy ? 'TLS 透传' : item.tls_offload ? 'TLS 卸载' : 'HTTPS 反向代理')],
+      ['HTTPS 重定向', yesNo(item.auto_https)],
+      ['证书来源', !item.https_just_proxy ? t(item.auto_ssl ? '自动申请证书' :
+        item.cert_file || item.key_file ? '自定义证书' : '默认服务器证书') : undefined],
+    );
+  }
+  const copyLabels: Record<string, string> = {
+    'ID': '复制 ID', '备注': '复制备注', '地址': '复制地址', '本地地址': '复制本地地址',
+    '安装 ID': '复制安装 ID', '验证密钥': '复制验证密钥',
+  };
+  if (client) rows.unshift(['ID', item.id], ['备注', item.remark], ['地址', item.addr]);
+  return <section className="detail-section"><h3>{t('配置详情')}</h3><dl className="detail-grid">
+    {rows.filter(([, value]) => value != null && value !== '').map(([label, value]) => {
+      const text = Array.isArray(value) ? value.join(', ') || '—' : String(value);
+      return <DetailRow key={label} label={t(label)} value={<span className="detail-value">{text}
+        {copyLabels[label] && <button className="icon-btn" title={t(copyLabels[label])} aria-label={t(copyLabels[label])}
+          onClick={() => void copyText(text).then(() => notify(t('已复制'))).catch(error => notify(error.message, 'error'))}><Copy /></button>}
+      </span>} />;
+    })}
+  </dl></section>;
+}
+
+function publicHeaders(value?: string) {
+  return value?.replace(/^(\s*(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*[:=]).*$/gim, '$1 •••');
+}
+
+function ClientDiagnostics({ item }: { item: AnyRecord }) {
+  const { t } = useI18n();
+  const link = item.link;
+  const history: AnyRecord[] = Array.isArray(item.connection_history) ? item.connection_history : [];
+  const columns = [
+    { key: 'carrier', label: '传输协议' }, { key: 'rtt_ms', label: '延迟' }, { key: 'up_sec', label: '运行时长' },
+    { key: 'sent', label: '发送' }, { key: 'received', label: '接收' }, { key: 'rate', label: '交付速率' }, ...pipeColumns,
+  ];
+  if (!link && !history.length && !item.shaped) return null;
+  return <section className="detail-section"><h3>{t('连接详情')}</h3>
+    {link && <dl className="detail-grid">
+      <DetailRow label={t('管道')} value={link.pipes || '—'} />
+      <DetailRow label={t('上行调度')} value={item.cnf?.scheduler_up || '—'} />
+      <DetailRow label={t('下行调度')} value={item.cnf?.scheduler_down || '—'} />
+      {item.cnf?.crypt && <DetailRow label={t('加密记录模式')} value={link.records?.join(' · ') || '—'} />}
+      <DetailRow label={t('整形注入回绝')} value={link.inject_rejects ?? 0} />
+      <DetailRow label={t('数据报丢弃')} value={link.datagram_drops || '0'} />
+    </dl>}
+    {link?.pipe_list?.length > 0 && <div className="table-wrap" tabIndex={0} role="region" aria-label={t('管道')}>
+      <table><thead><tr>{columns.map(column => <th key={column.key}>{t(column.label)}</th>)}</tr></thead>
+        <tbody>{link.pipe_list.map((pipe: AnyRecord, index: number) => <tr key={index}>
+          {columns.map(column => <td key={column.key} className="mono">{pipeValue(pipe, column.key, t)}</td>)}
+        </tr>)}</tbody></table>
+    </div>}
+    {history.length > 0 && <details className="editor-group"><summary>{t('连接历史')}</summary>
+      <div className="table-wrap resource-table"><table><thead><tr><th>{t('上线时间')}</th><th>{t('离线时间')}</th></tr></thead>
+        <tbody>{[...history].reverse().map((entry, index) => <tr key={index}><td>{formatDateTime(entry.online_time)}</td><td>{formatDateTime(entry.offline_time)}</td></tr>)}</tbody>
+      </table></div></details>}
+    {item.shaped && <details className="editor-group"><summary>{t('流量整形')}</summary>
+      <dl className="detail-grid">
+        <DetailRow label={t('整形额外流量')} value={formatBytes(item.shaped.wire || 0)} />
+        <DetailRow label={t('整形等待')} value={`${item.shaped.stall_ms || 0} ms`} />
+        <DetailRow label={t('整形注入')} value={item.shaped.injected || 0} />
+        <DetailRow label={t('整形错误')} value={item.shaped.faults || 0} />
+      </dl></details>}
+  </section>;
+}
+
+function pipeValue(pipe: AnyRecord, key: string, t: (source: string) => string) {
+  const value = pipe[key];
+  switch (key) {
+    case 'carrier': return pipe.standby ? `${value} · ${t('备用路径')}` : value;
+    case 'health': return value ? `${t(value)}${pipe.health_reason ? ` (${pipe.health_reason})` : ''}` : '—';
+    case 'loss_pct': return value >= 0 ? `${value} %` : '—';
+    case 'q_delay_ms':
+    case 'rtt_ms': return value > 0 ? `${value} ms` : '—';
+    case 'peer_rx': return value >= 0 ? `${formatBytes(value)}/s` : '—';
+    case 'rate': return value > 0 ? `${formatBytes(value)}/s` : '—';
+    case 'held': return value ? t(value) : '—';
+    case 'up_sec':
+    case 'idle_sec': return formatDuration(value || 0);
+    default: return formatBytes(value || 0);
+  }
+}
+
+function formatDuration(seconds: number) {
+  const units = [[86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']] as const;
+  return units.reduce<string[]>((parts, [duration, unit]) => {
+    const count = Math.floor(seconds / duration);
+    seconds %= duration;
+    if (count) parts.push(count + unit);
+    return parts;
+  }, []).slice(0, 2).join(' ') || '0s';
+}
+
+function launchAvailable(discovery: Discovery, resource: string, item: AnyRecord) {
+  if (item.id <= 0 || item.no_store || resource === 'hosts' || resource === 'tunnels' && item.mode !== 'secret') return false;
+  return discovery.pages.some(page => page.controller === (resource === 'clients' ? 'client' : 'index') && page.action === 'launch');
 }
 
 function ClientQRCodeDrawer({ item, actions, notify, onClose }: { item: AnyRecord; actions: Map<string, ActionEntry>; notify: (message: string, type?: 'success' | 'error') => void; onClose: () => void }) {
@@ -614,18 +799,28 @@ function formatDateTime(value: unknown, empty = '-', options?: Intl.DateTimeForm
 
 function isEnabled(item: AnyRecord, resource: string) {
   if (resource === 'hosts') return !item.is_close;
-  return item.run_status ?? item.status ?? item.is_connect;
+  return Boolean(item.status ?? (resource === 'clients' && item.is_connect));
 }
 
 function renderCell(item: AnyRecord, key: string, kind = '', t: (value: string) => string) {
   const value = item[key];
   if (kind === 'title') return <div><div className="cell-title">{value || t('未命名')}</div>{item.id && key !== 'username' && <div className="cell-sub">#{item.id}</div>}</div>;
-  if (kind === 'online' || kind === 'inverseOnline') {
+  if (kind === 'online' || kind === 'inverseOnline' || kind === 'connection') {
     const enabled = kind === 'inverseOnline' ? !value : !!value;
-    const label = key === 'is_connect' ? (enabled ? '在线' : '离线') : (enabled ? '已启用' : '已停用');
+    const label = key === 'run_status' ? (enabled ? '监听中' : '未监听') : key === 'is_connect' || kind === 'connection' ? (enabled ? '在线' : '离线') : (enabled ? '已启用' : '已停用');
     return <span className={`badge ${enabled ? 'ok' : 'off'}`}>{t(label)}</span>;
   }
-  if (kind === 'bytes') return <span className="mono">{formatBytes(Number(value || 0), key.includes('rate'))}{key.includes('rate') && '/s'}</span>;
+  if (kind === 'bytes') {
+    if (key === 'relay_flow' && item.mode !== 'secret') return '—';
+    return <span className="mono">{formatBytes(Number(value || 0), key.endsWith('_bps'))}{key.includes('rate') && '/s'}</span>;
+  }
+  if (kind === 'quota') return value == null ? t('无限制') : formatBytes(value);
+  if (kind === 'quotaNumber') return value > 0 ? value : t('无限制');
+  if (kind === 'rateLimit') return value > 0 ? formatBytes(value * 1024) + '/s' : t('无限制');
+  if (kind === 'duration') return value == null ? t('无限制') : value <= 0 ? t('已到期') : formatDuration(value);
+  if (kind === 'direct') return item.mode === 'secret' ? `${formatBytes(item.direct_in)} / ${formatBytes(item.direct_out)}` : '—';
+  if (kind === 'pipe') return item.link?.pipe_list?.length
+    ? item.link.pipe_list.map((pipe: AnyRecord, index: number) => <div key={index}>{pipeValue(pipe, key, t)}</div>) : '—';
   if (kind === 'time') return formatDateTime(value, t('无限制'), { dateStyle: 'short', timeStyle: 'short' });
   if (kind === 'client') return String(item.client?.remark || value || '-');
   if (kind === 'mono' || kind === 'id' || kind === 'number') return <span className="mono">{String(value ?? '-')}</span>;
@@ -667,23 +862,29 @@ function siteURL(site: string, scheme: string, network: AnyRecord, location?: st
 function adaptLegacyItem(resource: string, item: AnyRecord) {
   const result = { ...item };
   if (result.client?.id !== undefined) result.client_id = result.client.id;
-  if (result.target && typeof result.target === 'object') result.target = result.target.target_str || result.target.targetStr || '';
-  if (result.flow && typeof result.flow === 'object') {
-    const flow = result.flow;
-    result.total_bytes = Number(flow.inlet_flow || 0) + Number(flow.export_flow || 0);
-    result.service_total_bytes = result.total_bytes;
+  result.client_connected = result.client?.is_connect;
+  if (result.target && typeof result.target === 'object') {
+    result.target_settings = result.target;
+    result.target = result.target.target_str || '';
   }
-  if (resource === 'clients') {
-    result.total_bytes = Number(result.inlet_flow || result.flow?.inlet_flow || 0) + Number(result.export_flow || result.flow?.export_flow || 0);
-    result.total_now_rate_total_bps = 8 * (Number(result.upload_rate || 0) + Number(result.download_rate || 0));
-  }
+  const flow = result.flow || {};
+  result.inlet_flow = Number(flow.inlet_flow || 0);
+  result.export_flow = Number(flow.export_flow || 0);
+  result.direct_in = Number(flow.direct_in || 0);
+  result.direct_out = Number(flow.direct_out || 0);
+  result.direct_flow = result.direct_in + result.direct_out;
+  result.total_bytes = result.inlet_flow + result.export_flow;
+  result.service_total_bytes = result.total_bytes;
+  result.relay_flow = result.mode === 'secret' ? result.total_bytes : undefined;
+  result.actual_flow = result.total_bytes * 2;
+  result.flow_limit = flow.flow_limit > 0 ? flow.flow_limit * 1024 * 1024 : null;
+  result.flow_remain = result.flow_limit === null ? null : result.flow_remain ?? result.flow_limit - result.total_bytes;
+  result.expire_at = flow.time_limit;
+  const expiry = parseTimeValue(result.expire_at);
+  result.time_remain = expiry ? Math.ceil((expiry.getTime() - Date.now()) / 1000) : null;
   result.now_rate_total_bps = 8 * (Number(result.upload_rate || 0) + Number(result.download_rate || 0));
-  result.service_now_rate_total_bps = result.now_rate_total_bps;
-  result.expire_at = result.flow?.time_limit;
-  if (resource === 'tunnels') {
-    result.run_status = result.run_status ?? result.status;
-    if (result.ports) result.port = result.ports;
-  }
+  result.total_now_rate_total_bps = result.now_rate_total_bps;
+  if (resource === 'tunnels' && result.ports) result.port = result.ports;
   return result;
 }
 
@@ -715,7 +916,7 @@ function updateHashQuery(resource: string, values: Record<string, string | numbe
     query.set(key, String(value));
   }
   const next = `#/${page}${query.toString() ? `?${query}` : ''}`;
-  if (window.location.hash !== next) window.history.replaceState(null, '', next);
+  if (window.location.hash !== next) window.history.replaceState(history.state, '', next);
 }
 
 function navigateResource(page: 'tunnels' | 'hosts', params: Record<string, string | number>) {
@@ -723,10 +924,43 @@ function navigateResource(page: 'tunnels' | 'hosts', params: Record<string, stri
   window.location.hash = `/${page}?${query}`;
 }
 
-function sortFieldForResource(resource: string, key: string) {
-  const common: Record<string, string> = { id: 'Id', remark: 'Remark', client_id: 'Client.Id', target: 'Target.TargetStr', port: 'Port', mode: 'Mode', status: 'Status', is_connect: 'IsConnect', now_conn: 'NowConn', expire_at: 'ExpireAt', total_bytes: 'TotalFlow', service_total_bytes: 'TotalFlow', now_rate_total_bps: 'Speed', service_now_rate_total_bps: 'Speed', run_status: 'Status' };
-  if (resource === 'clients') return ({ ...common, addr: 'Addr', version: 'Version', total_now_rate_total_bps: 'Speed' } as Record<string, string>)[key] || 'Id';
-  if (resource === 'hosts') return ({ ...common, host: 'Host', is_close: 'Status' } as Record<string, string>)[key] || 'Id';
-  if (resource === 'tunnels') return ({ ...common, run_status: 'RunStatus' } as Record<string, string>)[key] || 'Id';
-  return common[key] || 'Id';
+function sortFieldForResource(resource: string, column: ResourceColumn) {
+  const common: Record<string, string> = {
+    id: 'Id', remark: 'Remark', client_id: 'Client.Id', target: 'Target.TargetStr', port: 'Port', mode: 'Mode',
+    status: 'Status', is_connect: 'IsConnect', total_bytes: 'TotalFlow', service_total_bytes: 'TotalFlow',
+    total_now_rate_total_bps: 'Speed', now_rate_total_bps: 'Speed', run_status: 'RunStatus',
+    addr: 'Addr', host: 'Host', is_close: 'IsClose', scheme: 'Scheme', location: 'Location',
+  };
+  if (resource === 'tunnels' && ['run_status', 'client_connected'].includes(column.key)) return 'local:' + column.key;
+  return column.sort || common[column.key] || 'local:' + column.key;
+}
+
+function sortRows(rows: AnyRecord[], column: ResourceColumn, order: string) {
+  function value(row: AnyRecord) {
+    if (column.kind === 'pipe') return row.link?.pipe_list?.[0]?.[column.key];
+    if (column.kind === 'time') return parseTimeValue(row[column.key])?.getTime();
+    return row[column.key];
+  }
+  rows.sort((a, b) => {
+    const left = value(a);
+    const right = value(b);
+    if (left == null || right == null) return Number(left == null) - Number(right == null);
+    const comparison = typeof left === 'number' || typeof left === 'boolean'
+      ? Number(left) - Number(right)
+      : String(left).localeCompare(String(right), undefined, { numeric: true });
+    return order === 'desc' ? -comparison : comparison;
+  });
+}
+
+function readPage(query: URLSearchParams) {
+  const page = Number(query.get('page'));
+  return Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+
+function tunnelTestURL(item: AnyRecord, server = '') {
+  if (!Number.isInteger(Number(item.port)) || Number(item.port) <= 0 || Number(item.port) > 65535) return '';
+  try {
+    const url = new URL('http://' + tunnelAddress(item, server || location.hostname));
+    return url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash ? url.href : '';
+  } catch { return ''; }
 }

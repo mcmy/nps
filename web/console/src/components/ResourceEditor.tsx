@@ -1,7 +1,8 @@
 import { KeyRound } from 'lucide-react';
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
+import { useDraft, useSaveShortcut } from '../lib/draft';
 import { copyText } from '../lib/clipboard';
 import { fieldOptionLabel, fieldValue, resourceFields, visibleField, type Field, type Resource } from '../lib/resourceForms';
 import { proxyMode, tunnelModeDetails } from '../lib/resources';
@@ -27,6 +28,11 @@ type Props = {
 export default function ResourceEditor({ tool, resource, actions, discovery, notify, onClose, onSaved }: Props) {
   const { t } = useI18n();
   const formID = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const [baseline, setBaseline] = useState('');
+  const [warning, setWarning] = useState('');
+  const [fieldError, setFieldError] = useState<{ name: string; message: string }>();
+  const [expandAll, setExpandAll] = useState(false);
   const [values, setValues] = useState<Record<string, string> | null>(null);
   const [currentClient, setCurrentClient] = useState<AnyRecord>();
   const [expiry, setExpiry] = useState({ local: '', instant: '' });
@@ -37,6 +43,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const [suggestion, setSuggestion] = useState<AnyRecord>();
   const [savedID, setSavedID] = useState(0);
   const [copying, setCopying] = useState(false);
+  const dirty = !!values && !savedID && !warning && (copying || JSON.stringify(values) !== baseline);
+  const canDismiss = useDraft(dirty, busy && !warning && !savedID);
   const editing = tool.kind === 'edit' && !copying;
   const tls = resource === 'hosts' && values?.scheme !== 'http';
   const certificate = tls && values?.https_mode !== 'passthrough';
@@ -44,6 +52,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const fields = resourceFields[resource];
   const supportedModes = fields.find(field => field.key === 'type')?.options?.filter(mode => mode !== 'tcpTrans' || discovery.features.transparent_tcp);
   const unsupportedMode = !!values && !!supportedModes && !supportedModes.includes(values.type);
+
+  useSaveShortcut(() => formRef.current?.requestSubmit(), !!values && !busy && !savedID && !warning && !unsupportedMode);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,6 +63,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       const next = Object.fromEntries(fields.map(field => [field.key, fieldValue(field, resource, raw, !!tool.id)]));
       if (tool.kind === 'edit' && resource === 'tunnels') next.type = proxyMode(next.type, next.enable_http === '1', next.enable_socks5 === '1');
       if (tool.kind === 'create' && tool.mode) next.type = tool.mode;
+      if (tool.kind === 'create' && resource === 'tunnels' && discovery.features.allow_multi_ip) next.server_ip = '0.0.0.0';
       if (tool.host) next.host = tool.host;
       if (tool.scheme) next.scheme = tool.scheme;
       if (tool.location) next.location = tool.location;
@@ -62,6 +73,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       if (!cancelled) {
         setCurrentClient(raw.Client);
         setExpiry({ local: next.time_limit, instant: next.time_limit ? raw.Flow?.TimeLimit || '' : '' });
+        setBaseline(JSON.stringify(next));
         setValues(next);
       }
     }
@@ -69,7 +81,10 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     return () => { cancelled = true; };
   }, [actions, discovery, fields, notify, resource, tool]);
 
-  const set = (key: string, value: string) => setValues(previous => ({ ...previous, [key]: value }));
+  const set = (key: string, value: string) => {
+    setFieldError(previous => previous?.name === key ? undefined : previous);
+    setValues(previous => ({ ...previous, [key]: value }));
+  };
   const selectedID = values?.client_id;
 
   const previewHost = useCallback((id = editing ? tool.id : undefined) => {
@@ -106,7 +121,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!values || busy || savedID || unsupportedMode) return;
+    if (!values || busy || savedID || warning || unsupportedMode) return;
+    setFieldError(undefined);
     setBusy(true);
     try {
       const { https_mode, cert_mode, ...body } = values;
@@ -124,13 +140,15 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         body.enable_socks5 = body.type === 'socks5' ? '1' : '0';
         body.type = 'mixProxy';
       }
+      if (resource === 'tunnels' && !visibleField(fields.find(field => field.key === 'server_ip')!, discovery, editing, values) && !editing) delete body.server_ip;
       if (resource === 'tunnels' && body.type !== 'mixProxy') {
         body.enable_http = '0';
         body.enable_socks5 = '0';
       }
       if (!editing) delete body.flow_reset;
       const result = await actionRequest(actions, resource, editing ? 'update' : 'create', editing ? { id: tool.id } : {}, body);
-      notify(result.count > 1 ? t('已创建 {n} 条隧道').replace('{n}', result.count) : result.warn || result.msg || t('修改已保存'), result.warn ? 'error' : 'success');
+      setBaseline(JSON.stringify(values));
+      notify(result.count > 1 ? t('已创建 {n} 条隧道').replace('{n}', result.count) : result.msg || t('修改已保存'));
       const id = result.id || tool.id;
       if (resource === 'hosts' && id && result.warn) {
         const savedPreview = await previewHost(id).catch(() => null);
@@ -140,8 +158,25 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           return;
         }
       }
-      onSaved();
-    } catch (error) { notify((error as Error).message, 'error'); }
+      if (result.warn) setWarning(result.warn === 'open proxy, anyone can use it'
+        ? '此代理未配置访问限制，任何能访问监听端口的人均可使用。'
+        : result.warn);
+      else onSaved();
+    } catch (error) {
+      const message = (error as Error).message;
+      const name = resourceErrorField(message);
+      const field = name && (formRef.current?.querySelector<HTMLElement>(`button[data-picker="${name}"]`) ||
+        formRef.current?.querySelector<HTMLElement>(`[name="${name}"]:not([type="hidden"])`));
+      if (field) {
+        const group = field.closest<HTMLElement>('[data-editor-group]')?.dataset.editorGroup;
+        flushSync(() => {
+          if (group) setGroup(group);
+          setFieldError({ name, message });
+        });
+        field.scrollIntoView({ block: 'center' });
+        field.focus();
+      } else notify(message, 'error');
+    }
     finally { setBusy(false); }
   }
 
@@ -173,7 +208,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     notify(t('证书已填入表单'));
   }
 
-  const close = () => { if (savedID) onSaved(); else onClose(); };
+  const close = () => { if (savedID || warning) onSaved(); else onClose(); };
   const moves = Math.max(0, ...(preview?.warnings || []).filter((warning: AnyRecord) => warning.loses).map((warning: AnyRecord) => Number(warning.moves || 0)));
   const groups = new Map<string, Field[]>();
   for (const field of fields) {
@@ -197,6 +232,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const renderField = (field: Field) => {
     const name = field.key;
     const value = values?.[name] ?? '';
+    const error = fieldError?.name === name ? fieldError.message : undefined;
+    const errorID = error ? `${formID}-${name}-error` : undefined;
     const available = name === 'type' ? supportedModes : field.options;
     const options = available && (available.includes(value) || !value ? available : [...available, value]);
     const fixedLocal = name === 'local_proxy' && !!selectedID && Number(selectedID) < 0;
@@ -218,17 +255,18 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     const label = t(name === 'target' && values?.type === 'secret' ? '默认目标地址' : field.label);
     if (options) return <SinglePicker key={name} field name={name} label={label} value={fixedLocal ? '1' : value}
       options={options.map(option => ({ value: option, label: t(fieldOptionLabel(field, option)) }))}
-      disabled={fixedLocal} onChange={next => set(name, next)} />;
+      error={error} disabled={fixedLocal} onChange={next => set(name, next)} />;
     const fieldID = formID + '-' + name;
     if (name === 'register_key') return <div key={name} className="field key-field">
       <label htmlFor={fieldID}>{label}</label>
       <div className="key-input">
-        <input id={fieldID} name={name} value={value} onChange={event => set(name, event.target.value)} />
+        <input id={fieldID} name={name} aria-invalid={!!error || undefined} aria-describedby={errorID} value={value} onChange={event => set(name, event.target.value)} />
         <button type="button" className="icon-btn" aria-label={t('生成密钥')} onClick={() =>
           set(name, Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''))}>
           <KeyRound aria-hidden="true" /><span className="key-hint" aria-hidden="true">{t('生成密钥')}</span>
         </button>
       </div>
+      {error && <small className="field-error" role="alert" id={errorID}>{error}</small>}
       {value && <div className="row-actions">
         <a className="btn" href={registrationURL} target="_blank" rel="noreferrer">{t('登记链接')}</a>
         <button className="btn" type="button" onClick={() => void copyText(new URL(registrationURL, location.href).href)
@@ -236,7 +274,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       </div>}
     </div>;
     return <label key={name} className={`field ${field.area ? 'full' : ''}`}>{label}
-      {field.area ? <textarea name={name} value={value} rows={3} onChange={event => set(name, event.target.value)}
+      {field.area ? <textarea name={name} aria-invalid={!!error || undefined} aria-describedby={errorID} value={value} rows={3} onChange={event => set(name, event.target.value)}
         onDragOver={['cert_file', 'key_file'].includes(name) ? event => event.preventDefault() : undefined}
         onDrop={['cert_file', 'key_file'].includes(name) ? event => {
           const file = event.dataTransfer.files[0];
@@ -244,9 +282,10 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           event.preventDefault();
           void file.text().then(text => set(name, text)).catch(error => notify(error.message, 'error'));
         } : undefined} />
-        : <input name={name} required={field.required} value={value} type={field.secret ? 'password' : field.numeric ? 'number' : name === 'time_limit' ? 'datetime-local' : 'text'}
+        : <input name={name} aria-invalid={!!error || undefined} aria-describedby={errorID} required={field.required} value={value} type={field.secret ? 'password' : field.numeric ? 'number' : name === 'time_limit' ? 'datetime-local' : 'text'}
           step={name === 'time_limit' ? 1 : undefined}
           onChange={event => set(name, event.target.value)} />}
+      {error && <small className="field-error" role="alert" id={errorID}>{error}</small>}
     </label>;
   };
 
@@ -255,20 +294,23 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     tunnels: ['新建隧道', '编辑隧道'],
     hosts: ['新建域名代理', '编辑域名代理'],
   };
-  return <Drawer title={t(savedID ? '规则已保存' : titles[resource][editing ? 1 : 0])}
-    subtitle={tool.id && editing ? '#' + tool.id : t('填写配置后立即生效')} onClose={close} busy={busy}
+  return <Drawer title={t(savedID ? '规则已保存' : warning ? '修改已保存' : titles[resource][editing ? 1 : 0])}
+    subtitle={tool.id && editing ? '#' + tool.id : t('填写配置后立即生效')} onClose={close} canDismiss={canDismiss} busy={busy}
     footer={<>
-      <button className="btn" type="button" disabled={busy} onClick={close}>{t(savedID ? '返回列表' : '取消')}</button>
-      {!savedID && editing && resource !== 'clients' && actions.has(resource + ':create') &&
+      <button className="btn" type="button" disabled={busy} onClick={() => { if (canDismiss()) close(); }}>{t(savedID || warning ? '返回列表' : '取消')}</button>
+      {!savedID && !warning && editing && resource !== 'clients' && actions.has(resource + ':create') &&
         <button className="btn" type="button" disabled={busy} onClick={() => { if (resource === 'tunnels') set('port', ''); setCopying(true); }}>{t('复制为新资源')}</button>}
       {savedID ? moves > 0 && actions.has('hosts:move') && <button className="btn primary" disabled={busy} onClick={() => void moveSavedRoute()}>{t('前移到冲突规则之前')}</button>
-        : <button className="btn primary" form={formID} type="submit" disabled={busy || !values || unsupportedMode}>{t(busy ? '保存中…' : '保存')}</button>}
+        : !warning && <button className="btn primary" form={formID} type="submit" disabled={busy || !values || unsupportedMode}>{t(busy ? '保存中…' : '保存')}</button>}
     </>}>
-    {savedID ? preview && <RoutePreview preview={preview} /> : !values ? <p role="status">{t('载入中')}</p> : <form id={formID} className="resource-form" onSubmit={submit} onInvalidCapture={event => {
+    {warning ? <p className="save-warning" role="alert">{t(warning)}</p> : savedID ? preview && <RoutePreview preview={preview} /> : !values ? <p role="status">{t('载入中')}</p> : <form ref={formRef} id={formID} className={`resource-form ${expandAll ? 'expanded' : ''}`} onSubmit={submit} onInvalidCapture={event => {
       const invalid = (event.target as HTMLElement).closest<HTMLElement>('[data-editor-group]')?.dataset.editorGroup;
-      if (invalid && invalid !== activeGroup) flushSync(() => setGroup(invalid));
+      if (!expandAll && invalid && invalid !== activeGroup) flushSync(() => setGroup(invalid));
     }}>
-      <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
+      {groupNames.length > 1 && <button type="button" className="btn" onClick={() => setExpandAll(value => !value)}>
+        {t(expandAll ? '折叠全部' : '展开全部')}
+      </button>}
+      {!expandAll && <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         const index = groupNames.indexOf(activeGroup);
         event.preventDefault();
@@ -278,11 +320,12 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
       }}>{groupNames.map((name, index) => <button className={`tab ${activeGroup === name ? 'active' : ''}`}
         type="button" role="tab" id={`${formID}-tab-${index}`} aria-controls={`${formID}-panel-${index}`}
-        key={name} aria-selected={activeGroup === name} tabIndex={activeGroup === name ? 0 : -1} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>
-      {groupNames.map((name, index) => <div className="tab-panel" role="tabpanel" id={`${formID}-panel-${index}`}
-        aria-labelledby={`${formID}-tab-${index}`} key={name} hidden={activeGroup !== name} data-editor-group={name}>
+        key={name} aria-selected={activeGroup === name} tabIndex={activeGroup === name ? 0 : -1} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>}
+      {groupNames.map((name, index) => <div className="tab-panel" role={expandAll ? undefined : 'tabpanel'} id={`${formID}-panel-${index}`}
+        aria-labelledby={expandAll ? undefined : `${formID}-tab-${index}`} key={name} hidden={!expandAll && activeGroup !== name} data-editor-group={name}>
+        {expandAll && <h3>{t(name)}</h3>}
         <div className="form-grid">
-          {name === '基础' && resource !== 'clients' && <ClientPicker field actions={actions} value={values.client_id}
+          {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? fieldError.message : undefined} actions={actions} value={values.client_id}
             initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
           {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
           {name === 'TLS' && tls && <SinglePicker field name="https_mode" label={t('HTTPS 模式')} value={values.https_mode}
@@ -325,4 +368,16 @@ export function useLaunchContext(discovery: Discovery, resource: Resource, id: n
     return () => { mounted = false; };
   }, [discovery, resource, id, notify]);
   return data;
+}
+
+function resourceErrorField(message: string) {
+  const errors: Array<[RegExp, string]> = [
+    [/client (can not be found|is not exist|id not found)/i, 'client_id'],
+    [/port (cannot be opened|is not allowed|already in use)|invalid port/i, 'port'],
+    [/host has exist|invalid (domain|host)/i, 'host'],
+    [/vkey duplicate/i, 'vkey'],
+    [/registration key duplicate/i, 'register_key'],
+    [/web login username duplicate/i, 'web_username'],
+  ];
+  return errors.find(([pattern]) => pattern.test(message))?.[1] || '';
 }

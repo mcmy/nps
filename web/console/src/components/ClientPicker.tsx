@@ -4,12 +4,13 @@ import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord } from '../lib/types';
 import SinglePicker, { type PickerOption } from './SinglePicker';
 
-export default function ClientPicker({ actions, value, onChange, initial, field, onError, fallback = [] }: {
+export default function ClientPicker({ actions, value, onChange, initial, field, error, onError, fallback = [] }: {
   actions: Map<string, ActionEntry>;
   value: string;
   onChange: (value: string) => void;
   initial?: AnyRecord;
   field?: boolean;
+  error?: string;
   onError?: (message: string, type: 'error') => void;
   fallback?: PickerOption[];
 }) {
@@ -71,7 +72,7 @@ export default function ClientPicker({ actions, value, onChange, initial, field,
     options.splice(1, 0, { value: search, label: search });
   }
 
-  return <SinglePicker label={t('客户端 ID')} field={field} name={field ? 'client_id' : undefined} required={field}
+  return <SinglePicker label={t('客户端 ID')} field={field} error={error} name={field ? 'client_id' : undefined} required={field}
     value={value} options={options} onChange={next => {
       setChosen(options.find(option => option.value === next));
       onChange(next);

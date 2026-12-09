@@ -101,3 +101,19 @@ func TestClientRateRowsEmptyAndNil(t *testing.T) {
 		t.Fatal("nil client/rate not handled")
 	}
 }
+
+func TestClientListRemainingFlowUsesActualQuota(t *testing.T) {
+	flow := &model.Flow{FlowLimit: 1, InletFlow: 100, ExportFlow: 200}
+	flow.MarkClient()
+	client := &model.Client{Id: 1, Flow: flow}
+	previous := model.FlowLimitFactor.Load()
+	t.Cleanup(func() { model.FlowLimitFactor.Store(previous) })
+	model.SetFlowLimitActual(true)
+	if got, want := clientRateRows([]*model.Client{client})[0].FlowRemain, int64(1024*1024-600); got == nil || *got != want {
+		t.Fatalf("remaining actual flow = %v, want %d", got, want)
+	}
+	model.SetFlowLimitActual(false)
+	if got, want := clientRateRows([]*model.Client{client})[0].FlowRemain, int64(1024*1024-300); got == nil || *got != want {
+		t.Fatalf("remaining normal flow = %v, want %d", got, want)
+	}
+}

@@ -8,7 +8,6 @@ import (
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/nps/lib/file"
 	"github.com/djylb/nps/lib/runenv"
-	"github.com/djylb/nps/lib/servercfg"
 	webapi "github.com/djylb/nps/web/api"
 	"github.com/djylb/nps/web/framework"
 	webservice "github.com/djylb/nps/web/service"
@@ -42,7 +41,7 @@ func InitIPRegister(db *file.DbUtils, identity *crypt.Identity, runtime webservi
 		serve := modernConsoleHandler("", staticRoot, cfg.Web.HeadCustomCode, true)
 		engine.GET("/", serve)
 		engine.GET("/ip/register", serve)
-		registerIPRegistrationOptions(engine.Group("/api/v1"), cfg, "")
+		registerIPRegistrationOptions(engine.Group("/api/v1"), state, "")
 	}
 	engine.POST("/ip/register", handle(state.App.IPRegister))
 	engine.GET("/captcha/new", framework.CaptchaNewHandler(""))
@@ -50,9 +49,13 @@ func InitIPRegister(db *file.DbUtils, identity *crypt.Identity, runtime webservi
 	return engine
 }
 
-func registerIPRegistrationOptions(group *gin.RouterGroup, cfg *servercfg.Snapshot, loginURL string) {
+func registerIPRegistrationOptions(group *gin.RouterGroup, state *State, loginURL string) {
 	group.GET("/ip/register/options", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"open_captcha": cfg.Feature.OpenCaptcha, "login_url": loginURL})
+		cfg := state.CurrentConfig()
+		c.JSON(http.StatusOK, gin.H{
+			"open_captcha": cfg.Feature.OpenCaptcha, "login_url": loginURL,
+			"ip": webapi.VisitorIP(newAPIContext(c), cfg),
+		})
 	})
 }

@@ -99,7 +99,14 @@ export async function verifyResources(browser, panel) {
   await clientRow.getByRole('button', { name: '编辑' }).click();
   const editor = page.getByRole('dialog', { name: '编辑客户端' });
   await editor.locator('input[name=remark]').fill('discarded-draft');
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  const cancel = editor.getByRole('button', { name: '取消', exact: true });
+  const prompts = [];
+  page.once('dialog', async dialog => { prompts.push(dialog.type()); await dialog.dismiss(); });
+  await cancel.click();
+  assert.deepEqual(prompts, ['confirm']);
+  assert.equal(await editor.locator('input[name=remark]').inputValue(), 'discarded-draft');
+  page.once('dialog', dialog => dialog.accept());
+  await cancel.click();
   await editor.waitFor({ state: 'detached' });
   await clientRow.waitFor();
   assert(await clientRow.getByRole('button', { name: '编辑' }).evaluate(button => button === document.activeElement));

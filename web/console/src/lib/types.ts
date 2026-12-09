@@ -20,9 +20,10 @@ export interface Discovery {
   };
   actor?: AnyRecord;
   actions: ActionEntry[];
+  actionCount: number;
   features: AnyRecord;
   security: AnyRecord;
-  pages: Array<{ controller: string; action: string }>;
+  pages: Array<{ controller: string; action: string; section?: string; menu?: string; navigation?: boolean; protected?: boolean }>;
   routes: AnyRecord;
   extensions: AnyRecord;
 }

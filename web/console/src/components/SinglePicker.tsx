@@ -14,12 +14,13 @@ interface Props {
   className?: string;
   disabled?: boolean;
   required?: boolean;
+  error?: string;
   search?: { label: string; value: string; onChange: (value: string) => void; pending: boolean; empty: boolean };
   onOpenChange?: (open: boolean) => void;
 }
 
 export default function SinglePicker({
-  label, value, options, onChange, name, field, className = '', disabled, required, search, onOpenChange,
+  label, value, options, onChange, name, field, className = '', disabled, required, error, search, onOpenChange,
 }: Props) {
   const { t } = useI18n();
   const id = useId();
@@ -162,9 +163,9 @@ export default function SinglePicker({
           }} />
       : <input type="hidden" name={name} value={value} disabled={disabled} />)}
     <button type="button" id={id} ref={trigger} className="btn picker-trigger" data-picker={name}
-      aria-label={label} aria-describedby={id + '-value' + (invalid && !value ? ' ' + id + '-error' : '')}
+      aria-label={label} aria-describedby={id + '-value' + (error || invalid && !value ? ' ' + id + '-error' : '')}
       aria-haspopup="listbox" aria-expanded={visible} aria-controls={visible ? id + '-list' : undefined}
-      aria-invalid={invalid && !value || undefined} disabled={disabled} onClick={() => toggle(!visible)}
+      aria-invalid={!!error || invalid && !value || undefined} disabled={disabled} onClick={() => toggle(!visible)}
       onKeyDown={event => {
         if (!visible && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
           event.preventDefault();
@@ -173,7 +174,7 @@ export default function SinglePicker({
       }}>
       <span id={id + '-value'}>{selected?.label ?? (value || '—')}</span><ChevronDown className="picker-chevron" aria-hidden="true" />
     </button>
-    {invalid && !value && <small id={id + '-error'} role="alert">{t('请选择客户端')}</small>}
+    {(error || invalid && !value) && <small id={id + '-error'} className="field-error" role="alert">{error || t('请选择客户端')}</small>}
     {visible && <div ref={panel} className="picker-panel single-options panel">
       {search && <input ref={searchInput} className="picker-search" type="search" role="combobox"
         aria-label={search.label} placeholder={search.label} aria-expanded="true" aria-controls={id + '-list'}

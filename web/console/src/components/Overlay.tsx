@@ -3,13 +3,13 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from 'react-dom';
 import { useI18n } from '../lib/i18n';
 
-function useAnimatedDismiss(onClose: () => void, busy = false) {
+function useAnimatedDismiss(onClose: () => void, busy = false, canDismiss?: () => boolean) {
   const [closing, setClosing] = useState(false);
-  const latest = useRef({ onClose, busy });
-  latest.current = { onClose, busy };
+  const latest = useRef({ onClose, busy, canDismiss });
+  latest.current = { onClose, busy, canDismiss };
   const timer = useRef<number | undefined>(undefined);
   const dismiss = useCallback(() => {
-    if (timer.current !== undefined || latest.current.busy) return;
+    if (timer.current !== undefined || latest.current.busy || latest.current.canDismiss?.() === false) return;
     setClosing(true);
     timer.current = window.setTimeout(() => latest.current.onClose(), 150);
   }, []);
@@ -58,11 +58,11 @@ function useOverlayFocus(container: RefObject<HTMLElement>, initial: RefObject<H
   }, [container, initial, dismiss]);
 }
 
-export function Drawer({ title, subtitle, children, footer, onClose, busy = false }: { title: string; subtitle?: string; children: ReactNode; footer: ReactNode; onClose: () => void; busy?: boolean }) {
+export function Drawer({ title, subtitle, children, footer, onClose, busy = false, canDismiss }: { title: string; subtitle?: string; children: ReactNode; footer: ReactNode; onClose: () => void; busy?: boolean; canDismiss?: () => boolean }) {
   const { t } = useI18n();
   const closeRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
-  const { closing, dismiss } = useAnimatedDismiss(onClose, busy);
+  const { closing, dismiss } = useAnimatedDismiss(onClose, busy, canDismiss);
   useOverlayFocus(drawerRef, closeRef, dismiss);
   return createPortal(<div className={`drawer-backdrop ${closing ? 'closing' : ''}`} onPointerDown={event => event.target === event.currentTarget && dismiss()}>
     <section ref={drawerRef} className="drawer" tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onPointerDown={event => event.stopPropagation()}>

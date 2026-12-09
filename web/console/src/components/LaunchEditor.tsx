@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { actionRequest } from '../lib/api';
+import { useDraft, useSaveShortcut, canDiscardDraft } from '../lib/draft';
 import { copyText } from '../lib/clipboard';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
 import type { Resource } from '../lib/resourceForms';
@@ -21,27 +22,74 @@ export default function LaunchEditor({ discovery, resource, id, actions, notify,
     void getLaunchCore(discovery.app.web_base_url).then(setCore).catch(error => notify(error.message, 'error'));
   }, [discovery, notify]);
 
-  return <Drawer title={t('连接命令')} subtitle={'#' + id} onClose={onClose}
-    footer={<button className="btn" type="button" onClick={onClose}>{t('关闭')}</button>}>
-    {data && core ? <LaunchForm key={id} core={core} data={data} save={async form => {
+  return <Drawer title={t('连接命令')} subtitle={'#' + id} onClose={onClose} canDismiss={canDiscardDraft}
+    footer={<button className="btn" type="button" onClick={() => { if (canDiscardDraft()) onClose(); }}>{t('关闭')}</button>}>
+    {data && core ? <LaunchForm key={id} core={core} data={data} save={actions.has(resource + ':save_launch') ? async form => {
       const result = await actionRequest(actions, resource, 'save_launch', { id }, { form: JSON.stringify(form) });
       notify(result.msg);
-    }} notify={notify} /> : <p role="status">{t('载入中')}</p>}
+    } : undefined} notify={notify} /> : <p role="status">{t('载入中')}</p>}
   </Drawer>;
+}
+
+export function LaunchSummary({ discovery, resource, id, notify, onEdit }: {
+  discovery: Discovery; resource: Resource; id: number; notify: Notify; onEdit: () => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return <details className="editor-group" onToggle={event => { if (event.currentTarget.open) setOpen(true); }}>
+    <summary>{t('连接命令')}</summary>
+    {open && <LaunchSummaryOutput discovery={discovery} resource={resource} id={id} notify={notify} onEdit={onEdit} />}
+  </details>;
+}
+
+function LaunchSummaryOutput({ discovery, resource, id, notify, onEdit }: {
+  discovery: Discovery; resource: Resource; id: number; notify: Notify; onEdit: () => void;
+}) {
+  const { t } = useI18n();
+  const data = useLaunchContext(discovery, resource, id, notify);
+  const [core, setCore] = useState<LaunchCore>();
+  useEffect(() => {
+    void getLaunchCore(discovery.app.web_base_url).then(setCore).catch(error => notify(error.message, 'error'));
+  }, [discovery.app.web_base_url, notify]);
+
+  if (!data || !core) return <p role="status">{t('载入中')}</p>;
+  const context = { ...data.launch_ctx, carriers: data.link_urls, primary: data.bridge_url, bin: data.npc_bin };
+  const command = core.outputs(core.normalize(data.launch_ctx.form, context), context).one;
+  return <>
+    <p>{t('生成命令包含密钥，请妥善保管。')}</p>
+    <pre className="console-output">{command}</pre>
+    <div className="row-actions">
+      <button type="button" className="btn" onClick={() => void copyText(command)
+        .then(() => notify(t('已复制'))).catch(error => notify(error.message, 'error'))}>{t('复制命令')}</button>
+      <button type="button" className="btn" onClick={onEdit}>{t('编辑命令')}</button>
+    </div>
+  </>;
 }
 
 const directionLabels = { '': '双向', up: '仅上行', down: '仅下行' };
 
 function LaunchForm({ core, data, save, notify }: {
-  core: LaunchCore; data: AnyRecord; save: (form: AnyRecord) => Promise<void>; notify: Notify;
+  core: LaunchCore; data: AnyRecord; save?: (form: AnyRecord) => Promise<void>; notify: Notify;
 }) {
   const { t } = useI18n();
   const [context] = useState(() => ({ ...data.launch_ctx, carriers: data.link_urls, primary: data.bridge_url, bin: data.npc_bin }));
   const [form, setForm] = useState(() => core.normalize(data.launch_ctx.form, context));
+  const [baseline, setBaseline] = useState(() => JSON.stringify(form));
   const [tab, setTab] = useState<'one' | 'multi' | 'jsonc' | 'base64'>('one');
   const [saving, setSaving] = useState(false);
   const output = core.outputs(form, context);
   const errors = core.validate(form, context);
+  useDraft(!!save && JSON.stringify(form) !== baseline, saving);
+  async function saveForm() {
+    if (!save || saving || errors.length) return;
+    setSaving(true);
+    try {
+      await save(form);
+      setBaseline(JSON.stringify(form));
+    } catch (error) { notify((error as Error).message, 'error'); }
+    finally { setSaving(false); }
+  }
+  useSaveShortcut(() => void saveForm(), !!save && !saving);
   const change = (key: string, value: string | boolean) => setForm(previous => ({ ...previous, [key]: value }));
   const update = (key: 'paths' | 'access', index: number, fields: AnyRecord) =>
     setForm(previous => ({ ...previous, [key]: previous[key].map((entry: AnyRecord, i: number) => i === index ? { ...entry, ...fields } : entry) }));
@@ -169,11 +217,8 @@ function LaunchForm({ core, data, save, notify }: {
       <div className="row-actions">
         <button className="btn" type="button" onClick={() => void copy(output[tab])}>{t('复制')}</button>
         <button className="btn" type="button" onClick={() => setForm(core.defaultForm(context))}>{t('恢复默认')}</button>
-        <button className="btn primary" type="button" disabled={saving || errors.length > 0} onClick={async () => {
-          setSaving(true);
-          try { await save(form); } catch (error) { notify((error as Error).message, 'error'); }
-          finally { setSaving(false); }
-        }}>{t('保存')}</button>
+        {save && <button className="btn primary" type="button" disabled={saving || errors.length > 0}
+          onClick={() => void saveForm()}>{t('保存')}</button>}
       </div>
     </div>
   </div>;

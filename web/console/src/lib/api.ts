@@ -5,13 +5,25 @@ export function baseFromLocation() {
   return document.querySelector<HTMLMetaElement>('meta[name="nps-base-url"]')?.content || '';
 }
 
+export const versionNotice = 'nps-version-changed';
+const renderedVersion = document.querySelector<HTMLMetaElement>('meta[name="nps-version"]')?.content;
+
+export async function consoleFetch(url: string, init?: RequestInit) {
+  const response = await fetch(url, init);
+  const version = response.headers.get('X-NPS-Version');
+  if (version && renderedVersion && version !== renderedVersion) {
+    window.dispatchEvent(new CustomEvent(versionNotice, { detail: version }));
+  }
+  return response;
+}
+
 export async function request<T = any>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
   if (init.body && !(init.body instanceof URLSearchParams) && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers });
+  const response = await consoleFetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers });
   if (!response.headers.get('content-type')?.includes('json')) {
     throw new Error(response.status === 401 ? 'Session expired' : response.statusText || 'Invalid response');
   }
@@ -23,7 +35,7 @@ export async function request<T = any>(url: string, init: RequestInit = {}): Pro
 }
 
 export async function requestBlob(url: string) {
-  const response = await fetch(url, { credentials: 'same-origin' });
+  const response = await consoleFetch(url, { credentials: 'same-origin' });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
     throw new Error(response.statusText || '二维码生成失败');
   }
@@ -71,7 +83,7 @@ export async function getDiscovery(): Promise<Discovery> {
       actions.push({ resource, action, method: entry.method, path: entry.api_path });
     }
   }
-  return { ...bootstrap, app: { ...bootstrap.app, web_base_url: base }, routes, actions } as Discovery;
+  return { ...bootstrap, app: { ...bootstrap.app, web_base_url: base }, routes, actions, actionCount: bootstrap.actions.length } as Discovery;
 }
 
 export async function loginForm(discovery: Discovery, registering: boolean) {
@@ -83,7 +95,7 @@ export function pageData(discovery: Discovery, page: string, params: Record<stri
   return request<AnyRecord>(discovery.routes.page + '/' + page + '?' + new URLSearchParams(params));
 }
 
-export async function submitLogin(discovery: Discovery, meta: AnyRecord, values: Record<string, FormDataEntryValue>, captcha: { id: string; url: string } | null, registering: boolean) {
+export async function submitLogin(lastAttempt: { current: number }, challenge: { current: number }, discovery: Discovery, meta: AnyRecord, values: Record<string, FormDataEntryValue>, captcha: { id: string; url: string } | null, registering: boolean) {
   const password = String(values.password || '');
   const totp = String(values.totp || '').trim();
   const started = Date.now();
@@ -97,10 +109,14 @@ export async function submitLogin(discovery: Discovery, meta: AnyRecord, values:
     form.set('captcha_id', captcha.id);
     form.set('captcha', answer + totp);
   }
-  let bits = !registering && (meta.pow_enable || (captcha && !answer && totp)) ? Number(meta.pow_bits) : 0;
+  let bits = registering ? 0 : challenge.current || (meta.pow_enable || captcha && !answer && totp ? Number(meta.pow_bits) : 0);
   const endpoint = registering ? discovery.routes.register : discovery.routes.session;
   let nonce = meta.login_nonce;
   for (;;) {
+    if (!registering) {
+      const wait = Number(meta.login_delay) - (Date.now() - lastAttempt.current);
+      if (wait > 0) await new Promise(resolve => window.setTimeout(resolve, wait));
+    }
     const payload = JSON.stringify({ n: nonce, t: Math.round(Date.now() + offset), p: captcha ? password : password + totp });
     const encrypted = encryptor.encrypt(payload);
     if (!encrypted) throw new Error('无法初始化登录加密');
@@ -109,7 +125,8 @@ export async function submitLogin(discovery: Discovery, meta: AnyRecord, values:
       form.set('bits', String(bits));
       form.set('powx', await findPoW(discovery.routes.static_base, encrypted, bits));
     }
-    const response = await fetch(endpoint, { method: 'POST', credentials: 'same-origin', body: form });
+    if (!registering) lastAttempt.current = Date.now();
+    const response = await consoleFetch(endpoint, { method: 'POST', credentials: 'same-origin', body: form });
     const result = await response.json();
     if (response.ok && result.status === 1) return;
     if (result.bits && !bits && result.nonce && (!captcha || answer)) {
@@ -118,6 +135,7 @@ export async function submitLogin(discovery: Discovery, meta: AnyRecord, values:
       // The server consumes a verified captcha before requesting proof of work.
       // Fetch a fresh captcha through the form on the next submission.
       if (!captcha) continue;
+      challenge.current = bits;
     }
     throw new Error(result.msg || response.statusText || '登录失败');
   }

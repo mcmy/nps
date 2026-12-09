@@ -171,7 +171,7 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
     {discovery.session.is_admin && discovery.features.system_info_display && Object.keys(runtime).length > 0 && <section className="panel section-gap"><header className="panel-head"><Server size={16} />&nbsp;&nbsp;{t('系统运行指标')}</header>
       <div className="runtime-grid">
         <RuntimeMetric label="CPU" value={`${runtime.cpu ?? 0}%`} progress={Number(runtime.cpu || 0)} />
-        <RuntimeMetric label={t('内存')} value={`${runtime.virtual_mem ?? 0}%`} progress={Number(runtime.virtual_mem || 0)} />
+        <RuntimeMetric label={t('内存')} value={`${runtime.virtual_mem ?? 0}%`} note={`${t('交换内存')} ${runtime.swap_mem ?? 0}%`} progress={Number(runtime.virtual_mem || 0)} />
         <RuntimeMetric label={t('连接数')} value={runtime.tcp ?? 0} note={`TCP · ${runtime.udp ?? 0} UDP`} />
         <RuntimeMetric label={t('网络吞吐')} value={`${formatBytes(Number(runtime.io_recv || 0))}/s`} note={`${t('发送')} ${formatBytes(Number(runtime.io_send || 0))}/s`} />
       </div>
@@ -183,11 +183,36 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
 }
 
 function TrendPanel({ history, t }: { history: AnyRecord[]; t: (source: string) => string }) {
+  const [selected, setSelected] = useState<number>();
   const series = [
-    ['CPU', 'cpu', '%'], [t('内存'), 'virtual_mem', '%'], [t('接收'), 'io_recv', '/s'], [t('发送'), 'io_send', '/s'],
-    ['TCP', 'tcp', ''], ['UDP', 'udp', ''], ['Load 1m', 'load1', ''], ['Load 5m', 'load5', ''], ['Load 15m', 'load15', ''],
-  ] as Array<[string, string, string]>;
-  return <section className="trend-panel"><h3>{t('历史趋势')}</h3><div className="trend-grid">{series.map(([label, key, suffix]) => { const values = history.map(sample => Number((key.startsWith('load') ? parseLoad(sample.load)[key] : sample[key]) || 0)); const max = Math.max(...values, 1); return <div className="trend" key={key}><header><span>{label}</span><strong>{key.includes('io_') ? formatBytes(values.at(-1) || 0) + suffix : `${(values.at(-1) || 0).toFixed(1)}${suffix}`}</strong></header><div className="trend-bars">{values.slice(-24).map((value, index) => <i key={`${key}-${index}`} style={{ height: `${Math.max(4, value / max * 100)}%` }} />)}</div></div>; })}</div></section>;
+    ['CPU', 'cpu', '%'], [t('内存'), 'virtual_mem', '%'], [t('交换内存'), 'swap_mem', '%'],
+    [t('接收'), 'io_recv', '/s'], [t('发送'), 'io_send', '/s'], ['TCP', 'tcp', ''], ['UDP', 'udp', ''],
+    ['Load 1m', 'load1', ''], ['Load 5m', 'load5', ''], ['Load 15m', 'load15', ''],
+  ];
+  const samples = history.slice(-24);
+  const active = selected == null ? samples.length - 1 : Math.min(selected, samples.length - 1);
+  return <section className="trend-panel"><h3>{t('历史趋势')}</h3>
+    <div className="trend-samples row-actions">
+      <label>{t('采样时间')} <input type="range" min={0} max={samples.length - 1} value={active}
+        onChange={event => setSelected(Number(event.target.value))} /></label>
+      <output>{samples[active]?.time || `${active + 1} / ${samples.length}`}</output>
+      {selected != null && <button className="btn" onClick={() => setSelected(undefined)}>{t('最新采样')}</button>}
+    </div>
+    <div className="trend-grid">{series.map(([label, key, suffix]) => {
+      const values = samples.map(sample => Number(sample[key] ?? parseLoad(sample.load)[key] ?? 0));
+      const max = Math.max(...values, 1);
+      const format = (value: number) => key.startsWith('io_') ? formatBytes(value) + suffix : value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix;
+      return <div className="trend" key={key}>
+        <header><span>{label}</span><strong>{format(values[active])}</strong></header>
+        <div className="trend-bars">{values.map((value, index) =>
+          <button key={index} type="button" className={index === active ? 'active' : ''}
+            title={`${samples[index].time || index + 1} · ${label} · ${format(value)}`}
+            aria-pressed={index === active} onMouseEnter={() => setSelected(index)} onClick={() => setSelected(index)}
+            style={{ height: `${Math.max(4, value / max * 100)}%` }} />)}
+        </div>
+      </div>;
+    })}</div>
+  </section>;
 }
 
 function Metric({ label, value, note, progress = 0, color }: { label: string; value: any; note: string; progress?: number; color?: string }) { return <div className="metric" style={{ '--metric-progress': `${Math.max(0, Math.min(100, progress))}%`, '--metric-color': color } as React.CSSProperties}><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></div>; }
