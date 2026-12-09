@@ -218,6 +218,7 @@ func (rc *receipt) commit(n int64) {
 			continue
 		}
 		e.per.confirm(n)
+		e.l.(*Budget).wakeReservations()
 	}
 }
 
@@ -267,6 +268,7 @@ func (e *entry) refund(size int64) {
 	case *Budget:
 		// The step's Limit is refunded by the entries after this one.
 		e.per.used.undo(e.id, size, !e.held)
+		l.wakeReservations()
 	default:
 		l.Refund(size)
 	}

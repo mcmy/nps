@@ -24,6 +24,8 @@ type spliceRelay struct {
 	batchEnd, sourceBatches           uint64
 	reliableSlots, datagramSlots      *spliceSlots
 	limit                             Limiter
+	byteMeter                         SpliceByteMeter
+	bytePermit                        *spliceBytePermit
 	handoffReport                     func(sent, unsent int)
 	prefix                            *splicePrefixWatch
 	input, target                     *handle
@@ -672,6 +674,9 @@ func (d *spliceRelay) wait(ctx context.Context) {
 	if d.writer.permit != nil {
 		add(d.writer.permit.done)
 	}
+	if d.bytePermit != nil {
+		add(d.bytePermit.ready)
+	}
 	if next != core.Never {
 		ch := make(chan struct{})
 		d.result.WaitTimers++
@@ -1144,7 +1149,7 @@ func (d *spliceRelay) capacity(ctx context.Context) uint64 {
 	return n
 }
 
-func (d *spliceRelay) write(ctx context.Context, ch spliceChunk, n int) (int, error) {
+func (d *spliceRelay) write(ctx context.Context, ch spliceChunk, n int, grant SpliceByteGrant) (int, error) {
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
@@ -1174,6 +1179,13 @@ func (d *spliceRelay) write(ctx context.Context, ch spliceChunk, n int) (int, er
 		if d.limit != nil || d.current.measured {
 			report = d.handoffReport
 		}
+		if grant.Complete != nil {
+			tally, complete := d.result.Handoffs, grant.Complete
+			report = func(sent, unsent int) {
+				tally.complete(sent, unsent, true)
+				complete(sent, unsent)
+			}
+		}
 		var part *splicePrefixPart
 		if !c.s.SpliceResetAt() {
 			if d.prefix == nil {
@@ -1192,7 +1204,7 @@ func (d *spliceRelay) write(ctx context.Context, ch spliceChunk, n int) (int, er
 			took, err = c.s.WriteChunk(h.st, ch.Data[:n], ch.buf, false)
 		} else {
 			took, err = c.s.WriteSpliceChunk(h.st, ch.Data[:n], ch.buf, report)
-			if d.limit != nil || d.current.measured {
+			if d.limit != nil || d.current.measured || grant.Complete != nil {
 				d.result.Handoffs.accept(took)
 			}
 			if part != nil {

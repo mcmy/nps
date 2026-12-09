@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/djylb/byterate"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/proxy"
@@ -268,7 +269,7 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 	}
 	flows := []*model.Flow{t.Flow, a.Flow, b.Flow}
 	relayAllowed := func() bool {
-		return t.LinkMode != "direct" && !flowTraffic(t.Flow) && !flowTraffic(a.Flow) && !flowTraffic(b.Flow)
+		return t.LinkMode != "direct" && !t.Flow.Budget().SettledExhausted() && !a.Flow.Budget().SettledExhausted() && !b.Flow.Budget().SettledExhausted()
 	}
 	return &coreapi.LinkGrant{
 		Tunnel: t.Id, Origin: l.source, Provider: b.Id, ProviderSession: l.target, Lease: l.ctx, Mode: t.LinkMode,
@@ -300,6 +301,8 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 			read, write, targetTraffic := rate.PeerRelayRates(sourceRate, targetRate, t.ClientLinkRate(), t.RateLimiter())
 			up := newPipeLimiter(write, flows[:2], b.Flow, true)
 			down := newPipeLimiter(read, flows[:2], b.Flow, false)
+			up.pipeFlow = byterate.NewReservationFlow(up.limit)
+			down.pipeFlow = byterate.NewReservationFlow(down.limit)
 			for g := group; g != nil; g = g.Parent() {
 				up.counters = append(up.counters, g.Traffic())
 				down.counters = append(down.counters, g.Traffic())

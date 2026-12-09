@@ -64,24 +64,24 @@ type reserveOn struct {
 // wait charges size bytes, or unless whole the grant of them, records the
 // charges in rc and waits, as levels.wait does. It returns the bytes
 // charged; on error rc holds what is still charged.
-func (o *reserveOn) wait(ctx context.Context, size int64, whole bool, rc *receipt) (int64, error) {
+func (o *reserveOn) wait(ctx context.Context, timer *waitTimer, size int64, whole bool, rc *receipt) (int64, error) {
 	switch {
 	case o.rate != nil:
-		return o.rate.grant(ctx, nil, size, whole, rc, nil)
+		return o.rate.grant(ctx, timer, size, whole, rc, nil)
 	case o.budget != nil:
 		c := cutNone
 		if !whole {
-			n, err := o.budget.ready(ctx, nil, size, nil, rc.bound)
+			n, err := o.budget.ready(ctx, timer, size, nil, rc.bound)
 			if err != nil {
 				return 0, err
 			}
 			size, c = n, cutBudget
 		}
-		return o.budget.wait(ctx, nil, size, c, rc, nil)
+		return o.budget.wait(ctx, timer, size, c, rc, nil)
 	case o.one != nil:
-		return waitOn(ctx, o.one, nil, size, cutOf(whole), rc)
+		return waitOn(ctx, o.one, timer, size, cutOf(whole), rc)
 	default:
-		return o.v.wait(ctx, nil, size, cutOf(whole), rc)
+		return o.v.wait(ctx, timer, size, cutOf(whole), rc)
 	}
 }
 
@@ -139,15 +139,15 @@ func (o *reserveOn) acquire(ctx context.Context, minN, maxN int64) (int64, error
 	var first, rest receipt
 	defer first.extra.release()
 	defer rest.extra.release()
-	return o.acquireInto(ctx, minN, maxN, &first, &rest, nil)
+	return o.acquireInto(ctx, nil, minN, maxN, &first, &rest, nil)
 }
 
-func (o *reserveOn) acquireInto(ctx context.Context, minN, maxN int64, first, rest *receipt, split *int64) (int64, error) {
+func (o *reserveOn) acquireInto(ctx context.Context, timer *waitTimer, minN, maxN int64, first, rest *receipt, split *int64) (int64, error) {
 	lo, hi, ok := bounds(minN, maxN)
 	if !ok {
 		return 0, nil
 	}
-	n, err := o.wait(ctx, hi, lo == hi, first)
+	n, err := o.wait(ctx, timer, hi, lo == hi, first)
 	if err != nil {
 		first.refund(n)
 		return 0, err
@@ -156,7 +156,7 @@ func (o *reserveOn) acquireInto(ctx context.Context, minN, maxN int64, first, re
 		*split = n
 	}
 	if n < lo {
-		more, err := o.wait(ctx, lo-n, true, rest)
+		more, err := o.wait(ctx, timer, lo-n, true, rest)
 		if err != nil {
 			rest.refund(more)
 			first.refund(n)
@@ -182,12 +182,16 @@ type grantState struct {
 // returns errors.ErrUnsupported since its Refund destination cannot be bound.
 // A fixed grant exceeding a Budget's int64 ledger returns ErrBudgetExhausted.
 func Reserve(ctx context.Context, l Limiter, minBytes, maxBytes int64) (Grant, error) {
+	o := reservationTarget(l)
+	return o.reserve(ctx, nil, minBytes, maxBytes)
+}
+
+func (o *reserveOn) reserve(ctx context.Context, timer *waitTimer, minBytes, maxBytes int64) (Grant, error) {
 	var first, rest receipt
 	first.held, rest.held = true, true
 	first.bound, rest.bound = true, true
 	var split int64
-	o := reservationTarget(l)
-	n, err := o.acquireInto(ctx, minBytes, maxBytes, &first, &rest, &split)
+	n, err := o.acquireInto(ctx, timer, minBytes, maxBytes, &first, &rest, &split)
 	if err != nil {
 		first.extra.release()
 		rest.extra.release()
@@ -220,6 +224,24 @@ func (g Grant) Bytes() int64 {
 		return 0
 	}
 	return g.state.size
+}
+
+// InBudgetPeriod reports whether b is still in the period that reserved
+// this grant. Call before Settle, while preventing concurrent settlement.
+func (g Grant) InBudgetPeriod(b *Budget) bool {
+	if g.state == nil || b == nil {
+		return false
+	}
+	p := b.per()
+	for _, part := range [...]*receipt{&g.state.first, &g.state.rest} {
+		for i := range part.n {
+			entry := part.at(i)
+			if entry.l == b && entry.per == p {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Settle keeps up to used bytes and refunds the unused tail to its original

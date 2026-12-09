@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 	"errors"
-	"io"
 	"math"
 	"net"
 	"net/netip"
@@ -11,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/djylb/byterate"
@@ -218,10 +218,18 @@ func watchExpiry(stop func(), flows ...*model.Flow) func() {
 // before they pass and counted at once, less what is given back, so a long
 // PIPE counts while it runs.
 type pipeLimiter struct {
-	limit          byterate.Reserver
-	counters       []*byterate.Counter
-	reverseCounter *byterate.Counter
-	inbound        bool
+	limit      byterate.Reserver
+	pipeFlow   *byterate.ReservationFlow
+	counters   []*byterate.Counter
+	flowMeters []pipeFlowMeter
+	inbound    bool
+}
+
+type pipeFlowMeter struct {
+	flow    *model.Flow
+	budget  *byterate.Budget
+	counter *byterate.Counter
+	reverse bool
 }
 
 func newPipeLimiter(rate byterate.Limiter, flows []*model.Flow, target *model.Flow, inbound bool) *pipeLimiter {
@@ -230,12 +238,13 @@ func newPipeLimiter(rate byterate.Limiter, flows []*model.Flow, target *model.Fl
 	for _, f := range flows {
 		if b := f.Budget(); b != nil {
 			limiters = append(limiters, b)
-			l.counters = append(l.counters, f.Traffic())
+			l.flowMeters = append(l.flowMeters, pipeFlowMeter{f, b, f.Traffic(), false})
 		}
 	}
 	if target != nil {
-		limiters = append(limiters, target.Budget())
-		l.reverseCounter = target.Traffic()
+		b := target.Budget()
+		limiters = append(limiters, b)
+		l.flowMeters = append(l.flowMeters, pipeFlowMeter{target, b, target.Traffic(), true})
 	}
 	l.limit = byterate.NewHierarchy(limiters...)
 	return l
@@ -253,21 +262,43 @@ func (l *pipeLimiter) TryAcquire(minBytes, maxBytes int64) (int64, error) {
 	return n, err
 }
 
-// PipeWriter retains a byte-rate flow across writes so a PIPE competes as
-// a peer of ordinary TCP streams, including on a shared client budget.
-func (l *pipeLimiter) PipeWriter(dst io.Writer) io.WriteCloser {
-	return byterate.NewWriter(pipeCountWriter{dst, l}, byterate.WithLimiter(l.limit))
+func (l *pipeLimiter) TryPipeBytes(maxBytes int) coreapi.PipeByteGrant {
+	grant, err := l.pipeFlow.TryUnpaced(int64(maxBytes))
+	if err != nil {
+		return coreapi.PipeByteGrant{}
+	}
+	return l.pipeByteGrant(grant)
 }
 
-type pipeCountWriter struct {
-	io.Writer
-	limit *pipeLimiter
+func (l *pipeLimiter) ReservePipeBytes(ctx context.Context, maxBytes int) (coreapi.PipeByteGrant, error) {
+	grant, err := l.pipeFlow.Reserve(ctx, int64(maxBytes))
+	if err != nil {
+		return coreapi.PipeByteGrant{}, err
+	}
+	return l.pipeByteGrant(grant), nil
 }
 
-func (w pipeCountWriter) Write(p []byte) (int, error) {
-	n, err := w.Writer.Write(p)
-	w.limit.count(int64(n))
-	return n, err
+func (l *pipeLimiter) pipeByteGrant(grant byterate.Grant) coreapi.PipeByteGrant {
+	s := &pipeSettlement{grant: grant, limit: l}
+	s.remaining.Store(grant.Bytes())
+	return coreapi.PipeByteGrant{Bytes: int(grant.Bytes()), Complete: s.complete}
+}
+
+type pipeSettlement struct {
+	grant     byterate.Grant
+	limit     *pipeLimiter
+	remaining atomic.Int64
+	sent      atomic.Int64
+}
+
+func (s *pipeSettlement) complete(sent, unused int) {
+	if sent > 0 {
+		s.limit.countTransferred(s.grant, int64(sent))
+		s.sent.Add(int64(sent))
+	}
+	if s.remaining.Add(-int64(sent+unused)) == 0 {
+		s.grant.Settle(s.sent.Load())
+	}
 }
 
 // MaxBurstBytes is -1: Acquire takes the burst when it is less than minBytes.
@@ -281,24 +312,39 @@ func (l *pipeLimiter) Refund(n int64) {
 	l.count(-n)
 }
 
-// count adds n bytes, negative when given back, to the traffic counters.
+// Native Secret splice still reserves and refunds through the legacy limiter.
 func (l *pipeLimiter) count(n int64) {
 	if n == 0 {
 		return
 	}
-	for _, c := range l.counters {
-		if l.inbound {
-			c.Add(0, n)
-		} else {
-			c.Add(n, 0)
-		}
+	for _, m := range l.flowMeters {
+		addPipeTraffic(m.counter, n, l.inbound != m.reverse)
 	}
-	if c := l.reverseCounter; c != nil {
-		if l.inbound {
-			c.Add(n, 0)
-		} else {
-			c.Add(0, n)
+	for _, c := range l.counters {
+		addPipeTraffic(c, n, l.inbound)
+	}
+}
+
+func (l *pipeLimiter) countTransferred(g byterate.Grant, n int64) {
+	for _, m := range l.flowMeters {
+		// ResetTraffic changes the budget period and clears the display
+		// counters together. An old grant settles in its own period.
+		m.flow.Lock()
+		if g.InBudgetPeriod(m.budget) {
+			addPipeTraffic(m.counter, n, l.inbound != m.reverse)
 		}
+		m.flow.Unlock()
+	}
+	for _, c := range l.counters {
+		addPipeTraffic(c, n, l.inbound)
+	}
+}
+
+func addPipeTraffic(c *byterate.Counter, n int64, inbound bool) {
+	if inbound {
+		c.Add(0, n)
+	} else {
+		c.Add(n, 0)
 	}
 }
 

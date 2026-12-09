@@ -127,7 +127,17 @@ func (d *spliceRelay) writeGroup(ctx context.Context) bool {
 		d.end(ctx, SpliceEnd{Kind: SpliceLimiterFailed})
 		return true
 	}
-	took, err := d.write(ctx, *ch, n)
+	var grant SpliceByteGrant
+	if d.byteMeter != nil {
+		var ready bool
+		grant, ready = d.takeByteGrant(ctx, n)
+		if !ready {
+			return false
+		}
+		n = min(n, grant.Bytes)
+	}
+	took, err := d.write(ctx, *ch, n, grant)
+	grant.refund(grant.Bytes - took)
 	if took != 0 {
 		if !w.started && w.sample == nil && d.mirror.sampled(g.meta, SpliceMirrorOutput) {
 			m := *member
@@ -275,6 +285,14 @@ func (d *spliceRelay) readDatagram(ctx context.Context) bool {
 	})
 	if !ok {
 		return false
+	}
+	if d.byteMeter != nil {
+		in.Lease.Release()
+		if in.Backing != nil {
+			in.Backing.Unref()
+		}
+		d.result.countDrop(SpliceDropLimiter)
+		return true
 	}
 	if in.TooLarge {
 		d.result.countDrop(SpliceDropTooLarge)
@@ -507,6 +525,7 @@ func (d *spliceRelay) dropFallback(reason SpliceDropReason) {
 }
 
 func (d *spliceRelay) clearWriter() {
+	d.revokeBytePermit()
 	d.mirror.finish(d.writer.sample, false)
 	d.writer.clear(d.limit)
 }

@@ -75,12 +75,13 @@ type Step struct {
 type Budget struct {
 	// The period: Reset and SetUsed start a new one, which voids the
 	// refunds and leases of the earlier ones.
-	cur    atomic.Pointer[budgetPeriod]
-	expiry atomic.Pointer[budgetExpiry]
-	steps  atomic.Pointer[budgetSteps]
-	pause  atomic.Pointer[pauseGate] // made by the first paused charge
-	onStep atomic.Pointer[func(step int, used int64)]
-	clock  atomic.Pointer[clockBox] // SetClock's, nil for the monotonic clock
+	cur               atomic.Pointer[budgetPeriod]
+	expiry            atomic.Pointer[budgetExpiry]
+	steps             atomic.Pointer[budgetSteps]
+	pause             atomic.Pointer[pauseGate] // made by the first paused charge
+	reservationChange atomic.Pointer[changeSignal]
+	onStep            atomic.Pointer[func(step int, used int64)]
+	clock             atomic.Pointer[clockBox] // SetClock's, nil for the monotonic clock
 	// The wrappers' leases, whose unused bytes Used leaves out, and,
 	// under its mu, the timer that takes them back at the expiry.
 	buffers hierarchyBuffers // receipts of nested step limits
@@ -185,6 +186,7 @@ func (b *Budget) SetSteps(steps ...Step) {
 	b.revokeLocked()
 	b.lessees.mu.Unlock()
 	b.wakePaused()
+	b.wakeReservations()
 }
 
 // Steps returns b's steps, sorted by After.
@@ -236,10 +238,34 @@ func (b *Budget) SetUsed(n int64) {
 	b.revokeLocked()
 	b.lessees.mu.Unlock()
 	b.wakePaused()
+	b.wakeReservations()
 }
 
-// Step returns the index of the step that applies to Used, in the order of
-// After, or -1 before the first step.
+// SettledExhausted reports whether the budget's confirmed transfers have
+// reached the stop, or its expiry passed. Pending grants are excluded.
+func (b *Budget) SettledExhausted() bool {
+	if b == nil {
+		return false
+	}
+	set := b.stepSet()
+	if !set.hasStop {
+		return b.expired()
+	}
+	s := b.per().used.read()
+	used := s.confirmed
+	s.release()
+	return used >= set.stopAt || b.expired()
+}
+
+func (b *Budget) wakeReservations() {
+	if b.reservationChange.Load() != nil {
+		if change := b.reservationChange.Swap(nil); change != nil {
+			change.close()
+		}
+	}
+}
+
+// Step returns the index of the step that applies to Used, or -1 before the first step.
 func (b *Budget) Step() int {
 	if b == nil {
 		return -1
@@ -268,6 +294,7 @@ func (b *Budget) SetExpiry(t time.Time) {
 	b.revokeLocked()
 	b.lessees.mu.Unlock()
 	b.wakePaused()
+	b.wakeReservations()
 }
 
 // scheduleLocked sets the timer that takes the leases back at b's expiry,
@@ -287,6 +314,7 @@ func (b *Budget) scheduleLocked() {
 		if b := w.Value(); b != nil {
 			b.revoke()
 			b.wakePaused()
+			b.wakeReservations()
 			b.runAfterExpiry()
 		}
 	})

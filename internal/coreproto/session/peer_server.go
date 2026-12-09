@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/djylb/netx"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/zmuxio/zmux-go"
@@ -657,54 +656,38 @@ func (s *serverSession) servePath(ctx context.Context, lc *linkConn, op wire.Op,
 		Tunnel: l.grant.Tunnel, Background: o.Background, ServerAddr: o.ServerAddr})
 }
 
-type pipeWriter interface {
-	PipeWriter(io.Writer) io.WriteCloser
-}
-
-// Managed links carry sealed records over the byte stream in both
-// directions. Keep one rate writer per direction for its whole life.
+// Managed links carry sealed records over reliable streams. Native splice
+// propagates each direction's end and settles its grants at carrier handoff.
 func relayManagedPipe(ctx context.Context, a, b *linkConn, up, down coreapi.Limiter, stopped func()) bool {
-	toB, ok := up.(pipeWriter)
-	toA, okA := down.(pipeWriter)
+	toB, ok := up.(coreapi.PipeByteMeter)
+	toA, okA := down.(coreapi.PipeByteMeter)
 	if !ok || !okA {
 		return false
 	}
-	left := &managedPipeEnd{source: a, writer: toA.PipeWriter(a), ctx: ctx, stopped: stopped}
-	right := &managedPipeEnd{source: b, writer: toB.PipeWriter(b), ctx: ctx, stopped: stopped}
-	_, _, _ = netx.Relay(ctx, left, right, netx.WithRelayHalfClose())
+	opts := zmux.SpliceOptions{
+		ByteMeterAtoB: pipeMeter{toB, stopped},
+		ByteMeterBtoA: pipeMeter{toA, stopped},
+	}
+	_, _ = zmux.Splice(ctx, a.Stream, b.Stream, &opts)
 	return true
 }
 
-type managedPipeEnd struct {
-	source  *linkConn
-	writer  io.WriteCloser
-	ctx     context.Context
+type pipeMeter struct {
+	coreapi.PipeByteMeter
 	stopped func()
 }
 
-func (c *managedPipeEnd) Read(p []byte) (int, error) { return c.source.Read(p) }
-func (c *managedPipeEnd) CloseWrite() error          { return c.source.CloseWrite() }
-
-func (c *managedPipeEnd) Write(p []byte) (int, error) {
-	n, err := c.writer.Write(p)
-	if err != nil && c.ctx.Err() == nil {
-		c.stopped()
-	}
-	return n, err
+func (m pipeMeter) TryReserve(maxBytes int) zmux.SpliceByteGrant {
+	g := m.TryPipeBytes(maxBytes)
+	return zmux.SpliceByteGrant(g)
 }
 
-func (c *managedPipeEnd) Close() error {
-	_ = c.writer.Close()
-	return c.source.Close()
-}
-
-func (c *managedPipeEnd) Abort(err error) {
-	code := uint64(streamCancelled)
-	if se, ok := errors.AsType[*zmux.StreamError](err); ok {
-		code = uint64(se.ErrorCode)
+func (m pipeMeter) Reserve(ctx context.Context, maxBytes int) (zmux.SpliceByteGrant, error) {
+	g, err := m.ReservePipeBytes(ctx, maxBytes)
+	if err != nil && ctx.Err() == nil {
+		m.stopped()
 	}
-	c.source.abort(code)
-	_ = c.writer.Close()
+	return zmux.SpliceByteGrant(g), err
 }
 
 // quotaWatch reports a limiter that ended its direction.

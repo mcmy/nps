@@ -153,10 +153,29 @@ func validSpliceBurst(lim SpliceLimiter, required int) (valid bool) {
 	return maximum == -1 || maximum >= int64(required)
 }
 
+// SpliceByteGrant reserves up to one reliable output chunk. Complete reports
+// distinct bytes successfully handed to a carrier and bytes returned unused.
+// Calls may be split and concurrent, and together cover exactly Bytes.
+type SpliceByteGrant struct {
+	Bytes    int
+	Complete func(sent, unused int)
+}
+
+// SpliceByteMeter paces a reliable-only stream direction. TryReserve may
+// decline by returning a zero grant so Reserve can wait outside the owner.
+// Reserve must stop promptly when its context is canceled.
+type SpliceByteMeter interface {
+	TryReserve(maxBytes int) SpliceByteGrant
+	Reserve(ctx context.Context, maxBytes int) (SpliceByteGrant, error)
+}
+
 // SpliceOptions configure Splice.
 type SpliceOptions struct {
 	// AtoB and BtoA limit the two directions (nil: none).
 	AtoB, BtoA SpliceLimiter
+	// Byte meters apply to reliable-only Splice directions, for nested
+	// carriers whose records include any inner datagrams.
+	ByteMeterAtoB, ByteMeterBtoA SpliceByteMeter
 	// MirrorAtoB and MirrorBtoA observe local policy and output events.
 	MirrorAtoB, MirrorBtoA *SpliceMirror
 	// Event observers run on the direction owner outside session locks.
@@ -348,7 +367,8 @@ var errSpliceSelf = errors.New("zmux: cannot splice a stream into itself")
 // ZMUX_CANCELLED.
 func Splice(ctx context.Context, a, b *Stream, opts *SpliceOptions) (SpliceResult, error) {
 	if opts != nil && (!opts.HooksAtoB.empty() || !opts.HooksBtoA.empty() ||
-		opts.OnEventAtoB != nil || opts.OnEventBtoA != nil || opts.MirrorAtoB != nil || opts.MirrorBtoA != nil || opts.AtoB != nil || opts.BtoA != nil) {
+		opts.OnEventAtoB != nil || opts.OnEventBtoA != nil || opts.MirrorAtoB != nil || opts.MirrorBtoA != nil || opts.AtoB != nil || opts.BtoA != nil ||
+		opts.ByteMeterAtoB != nil || opts.ByteMeterBtoA != nil) {
 		relay, err := startSplice(ctx, a, b, opts, false, false)
 		if err != nil {
 			return SpliceResult{}, err

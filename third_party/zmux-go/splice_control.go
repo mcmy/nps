@@ -291,6 +291,9 @@ func startSplice(ctx context.Context, a, b *Stream, opts *SpliceOptions, packet,
 	if err != nil {
 		return nil, err
 	}
+	if o.ByteMeterAtoB != nil && (packet || o.AtoB != nil) || o.ByteMeterBtoA != nil && (packet || o.BtoA != nil) {
+		return nil, ErrInvalidConfig
+	}
 	sizes := spliceUnitSizes{chunk: o.Chunk, packet: o.MaxPacketPayload, opaque: o.MaxOpaqueValue}
 	limits, err := o.Limits.defaults(sizes.largest(packet))
 	if err != nil {
@@ -320,9 +323,9 @@ func startSplice(ctx context.Context, a, b *Stream, opts *SpliceOptions, packet,
 		if reverse {
 			r, w, lim, dg, source, target, mirror = b, a, o.BtoA, o.DatagramBtoA, o.TagB, o.TagA, o.MirrorBtoA
 		}
-		onEvent := o.OnEventAtoB
+		onEvent, byteMeter := o.OnEventAtoB, o.ByteMeterAtoB
 		if reverse {
-			onEvent = o.OnEventBtoA
+			onEvent, byteMeter = o.OnEventBtoA, o.ByteMeterBtoA
 		}
 		var control *SpliceControl
 		if controlled {
@@ -343,7 +346,7 @@ func startSplice(ctx context.Context, a, b *Stream, opts *SpliceOptions, packet,
 		if reverse {
 			route = SpliceBtoA
 		}
-		d := &spliceRelay{progress: newSpliceProgress(route, o.OnProgress), input: r.h, target: w.h, packet: packet, limit: lim, options: dg,
+		d := &spliceRelay{progress: newSpliceProgress(route, o.OnProgress), input: r.h, target: w.h, packet: packet, limit: lim, byteMeter: byteMeter, options: dg,
 			onEvent: onEvent, control: control, hooks: hooks[i], generation: 1, reverse: reverse, sourceTag: source, targetTag: target,
 			clock: r.h.c.clk, limits: limits, sizes: sizes, mirror: mirror, bothFinished: closed, reliableDone: func() {
 				if reliable.Add(-1) == 0 {

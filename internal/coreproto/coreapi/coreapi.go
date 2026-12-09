@@ -354,6 +354,19 @@ type Limiter interface {
 	MaxBurstBytes() int64
 }
 
+// PipeByteGrant is settled as the carrier sends or drops its bytes.
+type PipeByteGrant struct {
+	Bytes    int
+	Complete func(sent, unused int)
+}
+
+// PipeByteMeter paces one direction of a managed PIPE. A zero TryPipeBytes
+// grant asks the caller to use a cancellable wait.
+type PipeByteMeter interface {
+	TryPipeBytes(maxBytes int) PipeByteGrant
+	ReservePipeBytes(ctx context.Context, maxBytes int) (PipeByteGrant, error)
+}
+
 // Forwarding resolves the source of an HTTP carrier behind trusted
 // intermediaries. A nil Forwarding takes the peer of each request.
 type Forwarding interface {
