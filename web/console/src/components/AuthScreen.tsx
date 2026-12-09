@@ -76,11 +76,12 @@ export default function AuthScreen({ discovery, theme, onThemeChange, onAuthenti
       </div>}
       <div className="field full"><button className="btn primary" style={{ width: '100%', minHeight: 42 }} disabled={busy || !meta} type="submit">{busy ? <><LoaderCircle className="boot-mark" style={{ width: 16, height: 16 }} />{t('处理中…')}</> : t(view === 'login' ? '登录' : '注册')}</button></div>
     </form>
-    {discovery.features.allow_user_register && <button className="btn" style={{ width: '100%', marginTop: 10, borderColor: 'transparent', background: 'transparent' }} onClick={() => setView(view === 'login' ? 'register' : 'login')}>{t(view === 'login' ? '没有账号？立即注册' : '已有账号？返回登录')}</button>}
     {view === 'login' && discovery.routes.passkeys && passkeysAvailable() &&
       <button type="button" className="btn passkey-login" disabled={busy} onClick={() => void signInWithPasskey()}>{t('使用安全密钥登录')}</button>}
-    <div className="auth-links">
-      <button type="button" className="link-btn" onClick={() => setShowIPRegistration(true)}>{t('登记访问 IP')}</button>
-    </div>
+    {discovery.features.allow_user_register &&
+      <button type="button" className="btn auth-text-action auth-account-action" onClick={() => setView(view === 'login' ? 'register' : 'login')}>{t(view === 'login' ? '没有账号？立即注册' : '已有账号？返回登录')}</button>}
+    <footer className="auth-visitor">
+      <button type="button" className="btn auth-text-action" onClick={() => setShowIPRegistration(true)}>{t('登记访问 IP')}</button>
+    </footer>
   </section></main>;
 }
