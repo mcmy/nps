@@ -24,6 +24,7 @@ import (
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/nps/lib/file"
 	"github.com/djylb/nps/lib/model"
+	"github.com/djylb/nps/lib/rate"
 	"github.com/djylb/nps/server/connection"
 	"github.com/quic-go/quic-go"
 )
@@ -217,12 +218,16 @@ func TestManagedClientLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := direct.Flow.Values()
+		relayIn, relayOut := rate.GlobalTraffic()
 		managedRoundTrip(t, "tcp", addr)
 		managedRoundTrip(t, "udp", addr)
 		waitManaged(t, func() bool { return direct.Flow.Values().DirectIn > before.DirectIn })
 		after := direct.Flow.Values()
 		if after.Used != before.Used {
 			t.Fatalf("direct traffic entered relay accounting: before=%d after=%d", before.Used, after.Used)
+		}
+		if in, out := rate.GlobalTraffic(); in != relayIn || out != relayOut {
+			t.Fatalf("direct traffic entered global relay accounting: before=%d/%d after=%d/%d", relayIn, relayOut, in, out)
 		}
 
 		auto := direct.Clone()

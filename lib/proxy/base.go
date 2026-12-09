@@ -258,6 +258,14 @@ func (s *BaseServer) openLink(c *conn.Conn, client *model.Client, addr, tp strin
 }
 
 func (s *BaseServer) pipeClientConn(target net.Conn, c *conn.Conn, link *conn.Link, client *model.Client, flows []conn.Flow, proxyProtocol int, rb []byte, task *model.Tunnel, isLocal bool, tp string) {
+	if task != nil && task.View().Mode == model.ModeClientLink {
+		// The outer NPC listener runs for either path. Only the server-side
+		// PIPE may apply the rule's shared traffic and speed limits.
+		start := time.Now()
+		out, in := conn.Join(c.Conn, target, nil, nil, "")
+		connClosed(task, c.RemoteAddr(), link.Host, in, out, start)
+		return
+	}
 	isFramed := tp == conn.LinkUDP
 	var entry conn.Entry
 	if task != nil {
