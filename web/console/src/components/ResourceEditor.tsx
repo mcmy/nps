@@ -51,7 +51,10 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const certificate = tls && values?.https_mode !== 'passthrough';
   const suggestionHost = certificate && values?.cert_mode !== 'auto' ? values?.host.trim() : '';
   const fields = resourceFields[resource];
-  const supportedModes = fields.find(field => field.key === 'type')?.options?.filter(mode => mode !== 'tcpTrans' || discovery.features.transparent_tcp);
+  const supportedModes = fields.find(field => field.key === 'type')?.options?.filter(mode => {
+    if (mode === 'clientlink') return discovery.session.is_admin;
+    return mode !== 'tcpTrans' || discovery.features.transparent_tcp;
+  });
   const unsupportedMode = !!values && !!supportedModes && !supportedModes.includes(values.type);
 
   useSaveShortcut(() => formRef.current?.requestSubmit(), !!values && !busy && !savedID && !warning && !unsupportedMode);
@@ -147,6 +150,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         body.enable_http = '0';
         body.enable_socks5 = '0';
       }
+      if (resource === 'tunnels' && body.type === 'clientlink') body.port = body.link_port;
+      delete body.link_port;
       if (!editing) delete body.flow_reset;
       const result = await actionRequest(actions, resource, editing ? 'update' : 'create', editing ? { id: tool.id } : {}, body);
       setBaseline(JSON.stringify(values));
@@ -261,10 +266,14 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     const value = values?.[name] ?? '';
     const error = fieldError?.name === name ? t(fieldError.message) : undefined;
     const errorID = error ? `${formID}-${name}-error` : undefined;
-    const available = name === 'type' ? supportedModes : field.options;
+    const available = name === 'type' ? supportedModes?.filter(mode =>
+      !editing || (mode === 'clientlink') === (value === 'clientlink')) : field.options;
     const options = available && (available.includes(value) || !value ? available : [...available, value]);
     const fixedLocal = name === 'local_proxy' && !!selectedID && Number(selectedID) < 0;
     const registrationURL = discovery.app.web_base_url + '/ip/register?key=' + encodeURIComponent(value);
+    if (name === 'link_client_id') return <ClientPicker key={name} field managed name={name} label={field.label}
+      error={error} actions={actions} value={value === '0' ? '' : value}
+      onChange={next => set(name, next)} onError={notify} />;
     if (name === 'type') return <div className="field full mode-field" key={name}>
       <span>{t(field.label)}</span>
       <div className="mode-picker" role="radiogroup" aria-label={t(field.label)}>
@@ -320,7 +329,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
 
   const titles = {
     clients: ['新建客户端', '编辑客户端'],
-    tunnels: ['新建隧道', '编辑隧道'],
+    tunnels: values?.type === 'clientlink' ? ['新建客户端互联', '编辑客户端互联'] : ['新建隧道', '编辑隧道'],
     hosts: ['新建域名代理', '编辑域名代理'],
   };
   return <Drawer title={t(savedID ? '规则已保存' : warning ? '修改已保存' : titles[resource][editing ? 1 : 0])}
@@ -328,7 +337,10 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     footer={<>
       <button className="btn" type="button" disabled={busy} onClick={() => { if (canDismiss()) close(); }}>{t(savedID || warning ? '返回列表' : '取消')}</button>
       {!savedID && !warning && editing && resource !== 'clients' && actions.has(resource + ':create') &&
-        <button className="btn" type="button" disabled={busy} onClick={() => { if (resource === 'tunnels') set('port', ''); setCopying(true); }}>{t('复制为新资源')}</button>}
+        <button className="btn" type="button" disabled={busy} onClick={() => {
+          if (resource === 'tunnels') set(values?.type === 'clientlink' ? 'link_port' : 'port', '');
+          setCopying(true);
+        }}>{t('复制为新资源')}</button>}
       {savedID ? moves > 0 && actions.has('hosts:move') && <button className="btn primary" disabled={busy} onClick={() => void moveSavedRoute()}>{t('前移到冲突规则之前')}</button>
         : !warning && <button className="btn primary" form={formID} type="submit" disabled={busy || !values || unsupportedMode}>{t(busy ? '保存中…' : '保存')}</button>}
     </>}>
@@ -353,6 +365,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         {expandAll && <h3 tabIndex={-1}>{t(name)}</h3>}
         <div className="form-grid">
           {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? t(fieldError.message) : undefined} actions={actions} value={values.client_id}
+            managed={values.type === 'clientlink'} label={values.type === 'clientlink' ? '客户端 A（监听端）' : undefined}
             initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
           {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
           {name === 'TLS' && tls && <SinglePicker field name="https_mode" label={t('HTTPS 模式')} value={values.https_mode}

@@ -471,6 +471,58 @@
 		<zh-CN>混合代理</zh-CN>
 		<en-US>Proxy</en-US>
 	</lang>
+	<lang id="scheme-clientlink">
+		<zh-CN>客户端互联</zh-CN>
+		<en-US>Client link</en-US>
+	</lang>
+	<lang id="page-listclientlink">
+		<zh-CN>客户端互联</zh-CN>
+		<en-US>Client links</en-US>
+	</lang>
+	<lang id="info-caseclientlink">
+		<zh-CN>在客户端 A 监听，转发到客户端 B 的 127.0.0.1 端口。</zh-CN>
+		<en-US>Listen on client A and forward to a 127.0.0.1 port on client B.</en-US>
+	</lang>
+	<lang id="word-clientlink-listen-ip">
+		<zh-CN>客户端 A 的监听地址</zh-CN>
+		<en-US>Listen address on client A</en-US>
+	</lang>
+	<lang id="word-clientlink-source-client">
+		<zh-CN>客户端 A（监听端）</zh-CN>
+		<en-US>Client A (listener)</en-US>
+	</lang>
+	<lang id="word-clientlink-target-client">
+		<zh-CN>客户端 B（目标端）</zh-CN>
+		<en-US>Client B (destination)</en-US>
+	</lang>
+	<lang id="word-clientlink-source-port">
+		<zh-CN>客户端 A 的监听端口</zh-CN>
+		<en-US>Listen port on client A</en-US>
+	</lang>
+	<lang id="word-clientlink-target-port">
+		<zh-CN>客户端 B 的回环端口</zh-CN>
+		<en-US>Loopback port on client B</en-US>
+	</lang>
+	<lang id="word-clientlink-protocol">
+		<zh-CN>监听协议</zh-CN>
+		<en-US>Listen protocol</en-US>
+	</lang>
+	<lang id="word-clientlink-mode">
+		<zh-CN>连接方式</zh-CN>
+		<en-US>Connection mode</en-US>
+	</lang>
+	<lang id="word-clientlink-auto">
+		<zh-CN>自动</zh-CN>
+		<en-US>Automatic</en-US>
+	</lang>
+	<lang id="word-clientlink-relay">
+		<zh-CN>仅中转</zh-CN>
+		<en-US>Relay only</en-US>
+	</lang>
+	<lang id="word-clientlink-direct">
+		<zh-CN>仅直连</zh-CN>
+		<en-US>Direct only</en-US>
+	</lang>
 	<lang id="scheme-secret">
 		<zh-CN>点对点访问</zh-CN>
 		<en-US>Point-to-point access</en-US>

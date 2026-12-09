@@ -292,7 +292,8 @@ func (r storeRepository) ClientOwnsTunnel(clientID, tunnelID int) bool {
 		return false
 	}
 	if v, ok := r.db.JsonDb.Tasks.Load(tunnelID); ok {
-		return v.(*model.Tunnel).Client.Id == clientID
+		t := v.(*model.Tunnel)
+		return t.View().Mode != model.ModeClientLink && t.Client.Id == clientID
 	}
 	return false
 }

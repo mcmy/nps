@@ -74,6 +74,7 @@ func (s DefaultConfigTransferService) Export() ([]byte, error) {
 	repo.RangeTunnels(func(t *model.Tunnel) bool {
 		switch {
 		case t.NoStore || !ownerExported(t.Client):
+		case t.View().Mode == model.ModeClientLink && !exported[t.LinkClientID]:
 		default:
 			bundle.Tunnels = append(bundle.Tunnels, t.Clone())
 		}
@@ -180,6 +181,7 @@ func (s DefaultConfigTransferService) validateBundle(b *ConfigBundle, reserved s
 		return owner.Id, nil
 	}
 	ports := make(map[string]bool)
+	var managedRoutes []model.ClientLinkRoute
 	for _, t := range b.Tunnels {
 		if t == nil {
 			return errors.New("the export holds an empty tunnel")
@@ -191,6 +193,24 @@ func (s DefaultConfigTransferService) validateBundle(b *ConfigBundle, reserved s
 		network, hasPort, ok := importableMode(t.Mode)
 		if !ok {
 			return fmt.Errorf("%s: mode %q cannot be imported", name, t.Mode)
+		}
+		if t.Mode == model.ModeClientLink {
+			if err := t.ValidateClientLink(); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if ids[t.LinkClientID] == nil {
+				return fmt.Errorf("%s: destination client %d is not in the export", name, t.LinkClientID)
+			}
+			if t.Status {
+				r := t.ClientLinkRoute(strconv.Itoa(t.Client.Id), strconv.Itoa(t.LinkClientID))
+				if err := model.CheckClientLinkConflict(r, managedRoutes); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+				if err := model.CheckClientLinkCycle(r, managedRoutes); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+				managedRoutes = append(managedRoutes, r)
+			}
 		}
 		if hasPort {
 			if t.Port <= 0 || t.Port > 65535 {
@@ -251,7 +271,7 @@ func importableMode(mode string) (network string, hasPort, ok bool) {
 		return "tcp", true, true
 	case "udp":
 		return "udp", true, true
-	case "secret":
+	case "secret", model.ModeClientLink:
 		return "", false, true
 	}
 	return "", false, false
@@ -316,6 +336,10 @@ func (s DefaultConfigTransferService) applyBundle(b *ConfigBundle) (result Impor
 		t.NoStore, t.RunStatus = false, false
 		t.NowConn = 0
 		t.Routes = nil
+		if t.Mode == model.ModeClientLink {
+			t.LinkClientID = owners[t.LinkClientID].Id
+			t.Target = &model.Target{TargetStr: "127.0.0.1:" + strconv.Itoa(t.LinkTargetPort)}
+		}
 		if t.Target == nil {
 			t.Target = new(model.Target)
 		}

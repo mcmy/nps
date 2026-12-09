@@ -9,7 +9,7 @@ export type Field = {
 };
 
 const yesNo = ['0', '1'];
-const listenerModes = creatableTunnelModes.map(mode => mode.value).filter(mode => mode !== 'secret');
+const listenerModes = creatableTunnelModes.map(mode => mode.value).filter(mode => !['secret', 'clientlink'].includes(mode));
 const proxyModes = ['mixProxy', 'httpProxy', 'socks5'];
 const chains = ['', 'affinity', 'session_affinity', 'spread_eta', 'spread_round_robin', 'spread_rate_weighted'];
 const schedulerLabels = { '': '默认', affinity: '目标亲和', session_affinity: '会话亲和', spread_eta: '最短预计完成时间', spread_round_robin: '轮询', spread_rate_weighted: '按速率加权' };
@@ -83,6 +83,12 @@ const tunnel: Field[] = [
   { key: 'type', label: '模式', options: creatableTunnelModes.map(mode => mode.value), path: 'Mode', default: 'tcp' },
   { key: 'port', label: '服务端口', path: 'Ports', modes: listenerModes },
   { key: 'server_ip', label: '监听地址', path: 'ServerIp', feature: 'allow_multi_ip', modes: listenerModes },
+  { key: 'link_port', label: '客户端 A 的监听端口', path: 'Port', modes: ['clientlink'], numeric: true, required: true },
+  { key: 'link_listen_ip', label: '客户端 A 的监听地址', path: 'ServerIp', modes: ['clientlink'], default: '127.0.0.1', required: true },
+  { key: 'link_client_id', label: '客户端 B（目标端）', path: 'LinkClientID', modes: ['clientlink'] },
+  { key: 'link_target_port', label: '客户端 B 的回环端口', path: 'LinkTargetPort', modes: ['clientlink'], numeric: true, required: true },
+  { key: 'link_protocol', label: '监听协议', path: 'LinkProtocol', modes: ['clientlink'], options: ['tcp', 'udp', 'all'] },
+  { key: 'link_mode', label: '连接方式', path: 'LinkMode', modes: ['clientlink'], options: ['auto', 'relay', 'direct'] },
   ...grouped('路由', [
     { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret'] },
     { key: 'no_relay', label: '中继策略', path: 'NoRelay', options: yesNo, modes: ['secret'] },
@@ -148,6 +154,8 @@ const optionLabels: Record<string, Record<string, string>> = {
   flow_reset: { '0': '保留计数', '1': '保存时重置' },
   compress: { '': '继承客户端设置', '0': '禁用', off: '禁用', snappy: 'Snappy', zstd: 'Zstandard' },
   target_type: { all: 'TCP / UDP', tcp: 'TCP', udp: 'UDP' },
+  link_protocol: { all: 'TCP / UDP', tcp: 'TCP', udp: 'UDP' },
+  link_mode: { auto: '自动', relay: '仅中转', direct: '仅直连' },
   scheme: { all: 'HTTP / HTTPS', http: 'HTTP', https: 'HTTPS' },
   health_check_type: { tcp: 'TCP', http: 'HTTP', https: 'HTTPS' },
   scheduler_up: schedulerLabels,
@@ -173,6 +181,7 @@ export function fieldValue(field: Field, resource: Resource, raw: AnyRecord, edi
 
 export function visibleField(field: Field, discovery: Discovery, editing: boolean, values: Record<string, string>) {
   const mode = values.type;
+  if (mode === 'clientlink' && !field.modes && !['remark', 'type'].includes(field.key) && field.group !== '配额') return false;
   if (field.edit && !editing || field.admin && !discovery.session.is_admin) return false;
   if (field.modes && !field.modes.includes(mode)) return false;
   if (mode) {

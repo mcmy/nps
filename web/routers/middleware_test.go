@@ -129,6 +129,29 @@ func TestRequestIntTrimsSpace(t *testing.T) {
 	}
 }
 
+func TestManagedClientLinkRequiresAdmin(t *testing.T) {
+	f := newRequestParamFixture(t)
+	const id = 215
+	task := &model.Tunnel{Id: id, Client: f.clientA, LinkClientID: f.clientB.Id, Mode: model.ModeClientLink,
+		ServerIp: "127.0.0.1", Port: 19090, LinkTargetPort: 19091, LinkMode: "relay", LinkProtocol: "tcp"}
+	if err := f.db.NewTask(task); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/index/getonetunnel", "/api/v1/index/edit", "/api/v1/index/start", "/api/v1/index/del"} {
+		resp := performFormRequest(f.handler, http.MethodPost, path, f.cookies, map[string]string{"id": strconv.Itoa(id)})
+		if resp.Code != http.StatusForbidden {
+			t.Errorf("%s = %d %s", path, resp.Code, resp.Body.String())
+		}
+	}
+	resp := performFormRequest(f.handler, http.MethodPost, "/api/v1/index/add", f.cookies, map[string]string{
+		"type": model.ModeClientLink, "client_id": strconv.Itoa(f.clientA.Id), "link_client_id": strconv.Itoa(f.clientB.Id),
+		"port": "19100", "link_target_port": "19101", "link_listen_ip": "127.0.0.1", "link_protocol": "tcp", "link_mode": "relay",
+	})
+	if !strings.Contains(resp.Body.String(), "forbidden") {
+		t.Fatalf("non-admin create = %d %s", resp.Code, resp.Body.String())
+	}
+}
+
 func TestEditHostClientSelection(t *testing.T) {
 	f := newRequestParamFixture(t)
 	base := map[string]any{

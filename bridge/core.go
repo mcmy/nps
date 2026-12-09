@@ -39,6 +39,9 @@ func (s *Bridge) coreHooks() coreapi.Hooks {
 		Offline:    s.coreOffline,
 		AuthFailed: coreAuthFailed,
 		SuspendChanged: func(cs coreapi.Session) {
+			if cs.Suspended() {
+				s.revokeClientLinkSession(cs)
+			}
 			s.coreChanged(cs.ClientID())
 		},
 		Legacy: func(c net.Conn, carrier string) {
@@ -225,6 +228,7 @@ func (s *Bridge) coreTakeover(cs, old coreapi.Session) {
 // protocol.
 func (s *Bridge) coreOffline(cs coreapi.Session, reason string) {
 	id := cs.ClientID()
+	s.revokeClientLinkSession(cs)
 	s.stopCorePush(cs)
 	s.coreServicesOf.Delete(cs)
 	if v, ok := s.Client.Load(id); ok {

@@ -174,8 +174,8 @@ loop:
 				}
 				continue
 			}
-			if t.Mode == "file" {
-				log.Info("tunnel from npc config refused", "client", client.Id, "remark", t.Remark, "reason", "file_mode_unsupported")
+			if t.Mode == "file" || t.Mode == model.ModeClientLink {
+				log.Info("tunnel from npc config refused", "client", client.Id, "remark", t.Remark, "mode", t.Mode, "reason", "mode_unsupported")
 				if !writeAddFail(c) {
 					fail = true
 					break loop

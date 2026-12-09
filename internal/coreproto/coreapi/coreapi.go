@@ -268,7 +268,8 @@ type DialObserver interface {
 
 // LinkResolve is the request of a LINK.
 type LinkResolve struct {
-	Tunnel int // 0 when AccessID names it
+	Session Session // exact authenticated opening session
+	Tunnel  int     // 0 when AccessID names it
 	// AccessID finds the task of an access (§9.1); nil when Tunnel names it.
 	AccessID []byte
 	// Verify reports whether the visitor proved it holds password on this
@@ -354,8 +355,12 @@ type Forwarding interface {
 
 // LinkGrant is what the bridge resolved of a LINK.
 type LinkGrant struct {
-	Tunnel   int
-	Provider int // the provider's client; unused with ServerExit
+	Tunnel          int
+	Origin          Session         // exact opening session for a managed grant
+	ProviderSession Session         // exact receiving session for a managed grant
+	Mode            string          // when set, the server chooses conn_mode
+	Lease           context.Context // ends managed links on listener revocation
+	Provider        int             // the provider's client; unused with ServerExit
 	// ServerExit makes the server the exit of the link (§9.1): the visitor
 	// asked for it and the tunnel allows it, or the tunnel's provider is the
 	// server itself.

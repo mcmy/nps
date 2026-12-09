@@ -365,7 +365,11 @@ func (s *Server) initFromDb() {
 			if t.OpenProxy(t.Client, s.db.GetGlobal()) {
 				log.Warn("open proxy: no authentication and no source whitelist", "tunnel", t.Id, "port", t.Port, "mode", t.Mode)
 			}
-			_ = s.AddTunnel(t)
+			if t.Mode == model.ModeClientLink {
+				_ = s.restoreManagedTunnel(t)
+			} else {
+				_ = s.AddTunnel(t)
+			}
 		}
 		return true
 	})
@@ -561,6 +565,12 @@ func (s *Server) addTunnel(t *model.Tunnel) error {
 		// A virtual backend is reported by the client. It never binds a port.
 		return nil
 	}
+	if t.View().Mode == model.ModeClientLink {
+		if _, ok := s.tasks.Load(t.Id); ok {
+			return nil
+		}
+		return s.stageManagedTunnel(t, nil)
+	}
 	if err := s.checkTunnelPort(t); err != nil {
 		return rejectedTunnelBind(t, err)
 	}
@@ -671,7 +681,10 @@ func clientID(t *model.Tunnel) int {
 
 // TunnelRunning reports whether task id runs.
 func (s *Server) TunnelRunning(id int) bool {
-	_, ok := s.tasks.Load(id)
+	v, ok := s.tasks.Load(id)
+	if m, managed := v.(*managedTunnel); managed {
+		return m.ready.Load()
+	}
 	return ok
 }
 
@@ -715,7 +728,7 @@ func (s *Server) deleteClientEntries(clientId int, justDelNoStore bool) {
 		if justDelNoStore && !v.NoStore {
 			return true
 		}
-		if v.Client.Id == clientId {
+		if v.Client.Id == clientId || v.View().Mode == model.ModeClientLink && v.LinkClientID == clientId {
 			ids = append(ids, v.Id)
 		}
 		return true

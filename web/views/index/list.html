@@ -27,6 +27,7 @@
 <script src="{{.web_base_url}}/static/shared/launch-command.js?v={{asset "shared/launch-command.js"}}"></script>
 <script src="{{.web_base_url}}/static/js/launch-generator.js?v={{asset "js/launch-generator.js"}}"></script>
 <script>
+    {{ $managed := eq .type "clientlink" }}
     {{ $p2p := and .type (eq .type "secret") }}
     var launchBase = {carriers: {{.link_urls}}, primary: {{.bridge_url}}, bin: {{.npc_bin}}, base: {{.web_base_url}}, visitor: {{.visitor_vkey}}};
     name = '{{.name}}:'.replace(/\s*/g, "")
@@ -46,6 +47,10 @@
     // entryAddr is where visitors reach a tunnel: its bound listen IP, or
     // the address npc connects to when it listens on every address.
     function entryAddr(row) {
+        if (row.Mode === 'clientlink') {
+            var local = row.ServerIp;
+            return (local.indexOf(':') >= 0 ? '[' + local + ']' : local) + ':' + row.Port;
+        }
         var ip = row.ServerIp && row.ServerIp !== '0.0.0.0' && row.ServerIp !== '::' ? row.ServerIp : {{.ip}};
         if (!ip) return String(row.Port);
         return (ip.indexOf(':') >= 0 ? '[' + ip + ']' : ip) + ':' + row.Port;
@@ -155,6 +160,10 @@
                 + item('word-downloadlimit', rateLimitText(row.DownloadLimit))
                 // speed and traffic columns the table may hide
                 + cols(['Speed', 'UploadRate', 'DownloadRate', 'DirectFlow', 'TotalFlow', 'ActualFlow', 'FlowRemain', 'TimeRemain', 'NowConn'])
+            if (row.Mode === 'clientlink') {
+                return detailGrid(detailSection('section-connection', cols(['Port', 'LinkClientID', 'LinkProtocol', 'LinkMode']))
+                    + detailSection('section-limits', usage));
+            }
             var transport = item('word-crypt', '<span langtag="word-' + row.Client.Cnf.Crypt + '"></span>')
                 + item('word-compress', '<span langtag="word-' + row.Client.Cnf.Compress + '"></span>')
                 + (row.Mode == 'secret' ? '' : item('word-ishttp', '<span langtag="word-' + row.IsHttp + '"></span>'))
@@ -244,11 +253,28 @@
                 sortable: true, //启用排序
                 formatter: function (value, row, index) {
                     var generated = row.Generated || (row.NoStore && row.Target && String(row.Target.TargetStr).indexOf('service://') === 0)
-                    return copyable(row.Mode == 'tcp' || row.Mode == 'udp' ? entryAddr(row) : value)
+                    return copyable(row.Mode == 'tcp' || row.Mode == 'udp' || row.Mode == 'clientlink' ? entryAddr(row) : value)
                         + (row.ServiceDown ? ' <span class="badge badge-danger" langtag="word-servicedown"></span>' : '')
                         + (generated ? ' <span class="badge badge-secondary" langtag="word-generatedtunnel"></span>' : '')
                 }
             },
+            {{ if $managed }}
+            {
+                field: 'LinkClientID',
+                title: '<span langtag="word-clientlink-target-client"></span>',
+                formatter: function (value, row) { return copyable(value + ' · 127.0.0.1:' + row.LinkTargetPort); }
+            },
+            {
+                field: 'LinkProtocol',
+                title: '<span langtag="word-clientlink-protocol"></span>',
+                formatter: function (value) { return value === 'all' ? 'TCP / UDP' : escapeHtml(String(value).toUpperCase()); }
+            },
+            {
+                field: 'LinkMode',
+                title: '<span langtag="word-clientlink-mode"></span>',
+                formatter: function (value) { return '<span langtag="word-clientlink-' + escapeHtml(value) + '"></span>'; }
+            },
+            {{ end }}
             {{ if or (not .type) (eq .type "tcp") (eq .type "udp") (eq .type "secret") }}
             {
                 field: 'Target.TargetStr', //域值

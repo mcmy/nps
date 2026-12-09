@@ -479,6 +479,10 @@ func createEmptyFile(filePath string) error {
 }
 
 func storeSyncMapToFile(m *sync.Map, filePath string) error {
+	return storeSyncMapReplacingTunnel(m, filePath, nil)
+}
+
+func storeSyncMapReplacingTunnel(m *sync.Map, filePath string, replacement *model.Tunnel) error {
 	return writeFileAtomic(filePath, func(w *bufio.Writer) error {
 		if _, err := w.WriteString("[\n"); err != nil {
 			return err
@@ -486,6 +490,9 @@ func storeSyncMapToFile(m *sync.Map, filePath string) error {
 		first := true
 		var rangeErr error
 		m.Range(func(key, value any) bool {
+			if replacement != nil && key == replacement.Id {
+				value = replacement
+			}
 			switch v := value.(type) {
 			case *model.Tunnel:
 				if v.NoStore {

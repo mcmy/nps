@@ -1,0 +1,387 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/djylb/netx"
+	"github.com/djylb/nps/bridge"
+	"github.com/djylb/nps/internal/coreproto/connect"
+	"github.com/djylb/nps/internal/coreproto/coreapi"
+	"github.com/djylb/nps/internal/coreproto/session"
+	"github.com/djylb/nps/lib/config"
+	"github.com/djylb/nps/lib/crypt"
+	"github.com/djylb/nps/lib/file"
+	"github.com/djylb/nps/lib/model"
+	"github.com/djylb/nps/lib/rate"
+	"github.com/djylb/nps/server/connection"
+	"github.com/quic-go/quic-go"
+)
+
+func TestManagedClientLink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db := file.New(root)
+	a, b := model.NewClient("managed-test-a", false, false), model.NewClient("managed-test-b", false, false)
+	other := model.NewClient("managed-test-other", false, false)
+	for _, c := range []*model.Client{a, b, other} {
+		if err := db.NewClient(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := connection.Network()
+	t.Cleanup(func() { connection.Configure(old) })
+	cfg := old
+	cfg.BridgeTCPIP, cfg.BridgeTCPPort = "127.0.0.1", freePort(t)
+	cfg.WebPort, cfg.HTTPProxyPort, cfg.HTTPSProxyPort, cfg.HTTP3ProxyPort = 0, 0, 0, 0
+	connection.Configure(cfg)
+	identity, err := crypt.NewIdentity(tls.Certificate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	punch := &managedTestPunch{tls: identity.TLSCert()}
+	s := New(db, Config{CoreEntry: managedTestEntry{Entry: realEntry(t, db), punch: punch}, Identity: identity, Transports: bridge.Transports{TCP: true}})
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.bridge.StopP2P()
+	echoPort := managedEcho(t)
+	next := &model.Tunnel{Id: db.NextTunnelID(), Mode: model.ModeClientLink, Client: a, LinkClientID: b.Id,
+		ServerIp: "127.0.0.1", Port: freePort(t), LinkTargetPort: echoPort, LinkProtocol: "all", LinkMode: "relay", Status: true}
+	if err := db.NewTask(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTunnel(next); err != nil || s.TunnelRunning(next.Id) {
+		t.Fatalf("offline save: ready=%t err=%v", s.TunnelRunning(next.Id), err)
+	}
+	var leaseAccess atomic.Pointer[[]byte]
+	dial := func(c *model.Client, managed bool) coreapi.ClientSession {
+		t.Helper()
+		addr := net.JoinHostPort(cfg.BridgeTCPIP, strconv.Itoa(cfg.BridgeTCPPort))
+		dc, err := connect.DialConfig(&config.CommonConfig{VKey: c.VerifyKey}, "tcp://"+addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !managed {
+			dc.ManagedListen = nil
+		} else if c == a {
+			prepare := dc.ManagedListen
+			dc.ManagedListen = func(ctx context.Context, cfg coreapi.ManagedListen, v coreapi.Visitor) (coreapi.ManagedBinding, error) {
+				leaseAccess.Store(&cfg.Access)
+				return prepare(ctx, cfg, v)
+			}
+		}
+		dc.Puncher = punch
+		dc.UsageInterval = 50 * time.Millisecond
+		cs, err := session.NewDialer(dc).Dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close(); <-cs.Done() })
+		return cs
+	}
+	aSession := dial(a, true)
+	oldB := dial(b, false)
+	waitManaged(t, func() bool { return s.ClientConnected(b.Id) })
+	if err := s.ReplaceTunnel(next, next.Clone(), nil); err == nil {
+		t.Fatal("an old NPC accepted a managed listener")
+	}
+	_ = oldB.Close()
+	<-oldB.Done()
+	bSession := dial(b, true)
+	waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
+	addr := net.JoinHostPort(next.ServerIp, strconv.Itoa(next.Port))
+	managedRoundTrip(t, "tcp", addr)
+	managedRoundTrip(t, "udp", addr)
+
+	t.Run("lease proof belongs to A", func(t *testing.T) {
+		address := net.JoinHostPort(cfg.BridgeTCPIP, strconv.Itoa(cfg.BridgeTCPPort))
+		dc, err := connect.DialConfig(&config.CommonConfig{VKey: other.VerifyKey}, "tcp://"+address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outer := session.NewOuterSessions(session.NewDialer(dc))
+		defer outer.Close()
+		access := leaseAccess.Load()
+		if access == nil {
+			t.Fatal("listener did not receive its lease")
+		}
+		visitor := outer.Visitor(*access, "relay", 0, false)
+		defer visitor.Close()
+		_, err = visitor.OpenLink(t.Context(), coreapi.LinkRequest{Network: "tcp", ProviderTarget: true, WantReply: true})
+		if !coreapi.IsNotAllowed(err) {
+			t.Fatalf("unrelated NPC got lease access: %v", err)
+		}
+	})
+
+	t.Run("loop and rollback", func(t *testing.T) {
+		probe := next.Clone()
+		probe.LinkTargetPort = probe.Port
+		if err := s.ReplaceTunnel(next, probe, nil); !errors.Is(err, model.ErrClientLinkCycle) {
+			t.Fatalf("shared-loopback cycle: %v", err)
+		}
+		conflict, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conflict.Close()
+		probe = next.Clone()
+		probe.Port = conflict.Addr().(*net.TCPAddr).Port
+		if err := s.ReplaceTunnel(next, probe, nil); err == nil {
+			t.Fatal("remote bind conflict accepted")
+		}
+		managedRoundTrip(t, "tcp", addr)
+		taskFile := db.JsonDb.TaskFilePath
+		backup := taskFile + ".backup"
+		if err := os.Rename(taskFile, backup); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(taskFile, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		probe = next.Clone()
+		probe.LinkMode = "auto"
+		saveErr := s.ReplaceTunnel(next, probe, func() error { return db.UpdateTask(probe) })
+		if err := os.Remove(taskFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(backup, taskFile); err != nil {
+			t.Fatal(err)
+		}
+		if saved, err := db.GetTask(next.Id); saveErr == nil || err != nil || saved != next {
+			t.Fatalf("disk write failure did not preserve old rule: save=%v get=%v", saveErr, err)
+		}
+		waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
+		managedRoundTrip(t, "tcp", addr)
+	})
+
+	t.Run("both ends revoke", func(t *testing.T) {
+		for _, endpoint := range []struct {
+			client  *model.Client
+			session coreapi.ClientSession
+		}{{b, bSession}, {a, aSession}} {
+			c := managedRoundTrip(t, "tcp", addr)
+			_ = endpoint.session.Close()
+			<-endpoint.session.Done()
+			waitManaged(t, func() bool { return !s.TunnelRunning(next.Id) })
+			if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("revoked connection still up: %v", err)
+			}
+			restored := dial(endpoint.client, true)
+			if endpoint.client == a {
+				aSession = restored
+			} else {
+				bSession = restored
+			}
+			waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
+			managedRoundTrip(t, "tcp", addr)
+		}
+	})
+
+	t.Run("direct cannot relay", func(t *testing.T) {
+		probe := next.Clone()
+		probe.LinkMode = "direct"
+		if err := s.ReplaceTunnel(next, probe, func() error { return db.UpdateTask(probe) }); err != nil {
+			t.Fatal(err)
+		}
+		waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = c.Write([]byte("must not relay"))
+		if n, err := c.Read(make([]byte, 16)); n != 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("unexpected transfer with P2P off: %d %v", n, err)
+		}
+	})
+
+	t.Run("direct and automatic paths", func(t *testing.T) {
+		punch.enabled.Store(true)
+		direct, err := db.GetTask(next.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := direct.Flow.Values()
+		relayIn, relayOut := rate.GlobalTraffic()
+		managedRoundTrip(t, "tcp", addr)
+		managedRoundTrip(t, "udp", addr)
+		waitManaged(t, func() bool { return direct.Flow.Values().DirectIn > before.DirectIn })
+		after := direct.Flow.Values()
+		if after.Used != before.Used {
+			t.Fatalf("direct traffic entered relay accounting: before=%d after=%d", before.Used, after.Used)
+		}
+		if in, out := rate.GlobalTraffic(); in != relayIn || out != relayOut {
+			t.Fatalf("direct traffic entered global relay accounting: before=%d/%d after=%d/%d", relayIn, relayOut, in, out)
+		}
+
+		auto := direct.Clone()
+		auto.LinkMode = "auto"
+		if err := s.ReplaceTunnel(direct, auto, func() error { return db.UpdateTask(auto) }); err != nil {
+			t.Fatal(err)
+		}
+		waitManaged(t, func() bool { return s.TunnelRunning(next.Id) })
+		before = auto.Flow.Values()
+		managedRoundTrip(t, "tcp", addr)
+		waitManaged(t, func() bool {
+			return auto.Flow.Values().Used > before.Used && auto.Flow.Values().DirectIn > before.DirectIn
+		})
+		before = auto.Flow.Values()
+		c := managedRoundTrip(t, "tcp", addr)
+		defer c.Close()
+		payload := strings.Repeat("A", 8<<10)
+		got := make([]byte, len(payload))
+		waitManaged(t, func() bool {
+			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err := io.WriteString(c, payload); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.ReadFull(c, got); err != nil || string(got) != payload {
+				t.Fatalf("automatic path payload: %v", err)
+			}
+			return auto.Flow.Values().DirectIn >= before.DirectIn+int64(len(payload))
+		})
+	})
+}
+
+// managedTestEntry exchanges fixture addresses over the existing PUNCH
+// streams. The application traffic uses real loopback QUIC, independent of
+// NAT discovery and the test machine's interfaces.
+type managedTestEntry struct {
+	coreapi.Entry
+	punch *managedTestPunch
+}
+
+func (e managedTestEntry) Start(ctx context.Context, hooks coreapi.Hooks) error {
+	hooks.Coordinate = func(ctx context.Context, p coreapi.PunchPair) {
+		if e.punch.enabled.Load() {
+			_, _, _ = netx.Relay(ctx, p.Visitor, p.Provider)
+		} else {
+			_ = p.Visitor.Close()
+			_ = p.Provider.Close()
+		}
+	}
+	return e.Entry.Start(ctx, hooks)
+}
+
+type managedTestPunch struct {
+	enabled atomic.Bool
+	tls     tls.Certificate
+}
+
+func (p *managedTestPunch) Punch(ctx context.Context, ctrl net.Conn, _, provider bool) (*coreapi.DirectPath, error) {
+	if !p.enabled.Load() {
+		return nil, errors.New("fixture direct path disabled")
+	}
+	const alpn = session.DirectALPN
+	cfg := session.QUICConfig(nil)
+	if provider {
+		ln, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{p.tls}, NextProtos: []string{alpn}}, cfg)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = io.WriteString(ctrl, ln.Addr().String()+"\n"); err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		qc, err := ln.Accept(ctx)
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		return &coreapi.DirectPath{QUIC: qc, Close: func() { _ = qc.CloseWithError(0, ""); _ = ln.Close() }}, nil
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = ctrl.SetReadDeadline(deadline)
+	}
+	line, err := bufio.NewReader(ctrl).ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	pin := crypt.PinFingerprint(crypt.GetCertFingerprint(p.tls))
+	tlsConfig := pin.ClientConfig(&tls.Config{NextProtos: []string{alpn}})
+	qc, err := quic.DialAddr(ctx, strings.TrimSpace(line), tlsConfig, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &coreapi.DirectPath{QUIC: qc, Close: func() { _ = qc.CloseWithError(0, "") }}, nil
+}
+
+func managedEcho(t *testing.T) int {
+	t.Helper()
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tcp.Close() })
+	udp, err := net.ListenPacket("udp", tcp.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = udp.Close() })
+	go func() {
+		for {
+			c, err := tcp.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+		}
+	}()
+	go func() {
+		b := make([]byte, 65535)
+		for {
+			n, addr, err := udp.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			_, _ = udp.WriteTo(b[:n], addr)
+		}
+	}()
+	return tcp.Addr().(*net.TCPAddr).Port
+}
+
+func managedRoundTrip(t *testing.T, network, addr string) net.Conn {
+	t.Helper()
+	c, err := net.DialTimeout(network, addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(6 * time.Second))
+	const sent = "client-link-payload"
+	if _, err := c.Write([]byte(sent)); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(sent))
+	if _, err = io.ReadFull(c, got); err != nil || string(got) != sent {
+		t.Fatalf("%s echo %q: %v", network, got, err)
+	}
+	return c
+}
+
+func waitManaged(t *testing.T, check func() bool) {
+	t.Helper()
+	end := time.Now().Add(8 * time.Second)
+	for !check() {
+		if time.Now().After(end) {
+			t.Fatal("client link state did not converge")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

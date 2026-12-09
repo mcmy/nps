@@ -62,7 +62,10 @@ func (s *UdpModeServer) Bind() error {
 		if s.listener != nil {
 			return nil
 		}
-		pc := rate.NewVisitorPacketConn(s.socket, s.Task.Client.Rate, s.Task.RateLimiter())
+		pc := s.socket
+		if s.Task.View().Mode != model.ModeClientLink {
+			pc = rate.NewVisitorPacketConn(pc, s.Task.Client.Rate, s.Task.RateLimiter())
+		}
 		s.listener = udpflow.NewPacketListener(pc,
 			udpflow.WithPacketAcceptFilter(func(peer net.Addr, _ []byte) bool {
 				return !s.Bridge.IsServer() || !datagramDenied(peer, s.Bridge.GlobalSource(), s.Task.Client, s.Task.View().Source)
@@ -124,8 +127,11 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 		relayFailed(s.Task, route.Target.TargetStr, err)
 		return
 	}
-	target := conn.LinkConn(clientConn, link.Crypt, link.Compress, s.Bridge.LinkCert(), isLocal)
-	var tunnel net.Conn = conn.NewFlowConn(target, s.Task.Flow, s.Task.Client.Flow)
+	tunnel := clientConn
+	if s.Task.View().Mode != model.ModeClientLink {
+		target := conn.LinkConn(clientConn, link.Crypt, link.Compress, s.Bridge.LinkCert(), isLocal)
+		tunnel = conn.NewFlowConn(target, s.Task.Flow, s.Task.Client.Flow)
+	}
 	if !isLocal || !s.Bridge.IsServer() {
 		tunnel = netx.NewFramedConn(tunnel, netx.WithFramedDatagrams())
 	}

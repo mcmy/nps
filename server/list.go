@@ -30,6 +30,9 @@ func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, se
 				continue
 			}
 			view := v.View()
+			if view.Mode == model.ModeClientLink && typeVal != model.ModeClientLink {
+				continue
+			}
 			if view.Target == nil {
 				continue
 			}
@@ -241,11 +244,7 @@ func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, se
 			v.Client.IsConnect = false
 		}
 
-		if _, ok := s.tasks.Load(v.Id); ok {
-			v.RunStatus = true
-		} else {
-			v.RunStatus = false
-		}
+		v.RunStatus = s.TunnelRunning(v.Id)
 
 		if start--; start < 0 {
 			if originLength == 0 {

@@ -226,7 +226,7 @@ func (s *Server) DashboardData(force bool) map[string]any {
 	data["inletFlowCount"] = int(in)
 	data["exportFlowCount"] = int(out)
 
-	var tcpN, udpN, secretN, socks5N, httpN int
+	var tcpN, udpN, secretN, socks5N, httpN, clientLinkN int
 	s.db.JsonDb.Tasks.Range(func(key, value any) bool {
 		t := value.(*model.Tunnel)
 		v := t.View()
@@ -248,6 +248,8 @@ func (s *Server) DashboardData(force bool) map[string]any {
 			udpN++
 		case "secret":
 			secretN++
+		case model.ModeClientLink:
+			clientLinkN++
 		}
 		return true
 	})
@@ -256,6 +258,7 @@ func (s *Server) DashboardData(force bool) map[string]any {
 	data["socks5Count"] = socks5N
 	data["httpProxyCount"] = httpN
 	data["secretCount"] = secretN
+	data["clientLinkCount"] = clientLinkN
 
 	data["bridgeType"] = cfg.Bridge.PrimaryType
 	data["httpProxyPort"] = intStringOrEmpty(cfg.Network.HTTPProxyPort)

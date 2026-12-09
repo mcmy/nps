@@ -115,11 +115,13 @@ type Bridge struct {
 	secrets            *secretGrants              // grants of point-to-point access
 	lookup             atomic.Pointer[TunnelLookup]
 	ipRegListener      atomic.Pointer[netx.ChanListener]
-	accessGuesses      sync.Map // client id -> *guessBucket
-	droppedAt          sync.Map // client id -> time.Time its last session ended
-	corePushes         sync.Map // coreapi.Session -> *healthPush
-	coreServicesOf     sync.Map // coreapi.Session -> []coreapi.ServiceInfo
-	fingerprint        []byte   // of cert
+	accessGuesses      sync.Map   // client id -> *guessBucket
+	droppedAt          sync.Map   // client id -> time.Time its last session ended
+	corePushes         sync.Map   // coreapi.Session -> *healthPush
+	coreServicesOf     sync.Map   // coreapi.Session -> []coreapi.ServiceInfo
+	clientLinks        sync.Map   // access ID -> *ClientLinkLease
+	clientLinkMu       sync.Mutex // serializes route reservations
+	fingerprint        []byte     // of cert
 	health             healthResyncer
 	disconnectTime     int
 	maxNodeServices    int
