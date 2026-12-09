@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { baseFromLocation, request } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import type { Discovery } from '../lib/types';
+import CaptchaRefresh from './CaptchaRefresh';
 import SinglePicker from './SinglePicker';
 
 export default function IPRegistration({ discovery, onClose, loginURL, initialIP, theme, onThemeChange }: {
@@ -62,7 +63,7 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
       {captcha && <div className="field full"><label htmlFor="register-captcha">{t('图形验证码')}</label>
         <div className="captcha-row"><input type="hidden" name="captcha_id" value={captcha.id} />
           <input key={captcha.id} id="register-captcha" name="captcha" required />
-          <button type="button" onClick={() => void refreshCaptcha().catch(showError)}><img src={captcha.url} alt={t('换一张')} /></button>
+          <CaptchaRefresh src={captcha.url} onRefresh={() => void refreshCaptcha().catch(showError)} />
         </div>
       </div>}
       <div className="page-actions">

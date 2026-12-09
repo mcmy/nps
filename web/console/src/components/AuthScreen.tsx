@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { loginForm, request, submitLogin } from '../lib/api';
 import { keyError, passkeyModule, passkeysAvailable } from '../lib/passkey';
 import { useI18n } from '../lib/i18n';
+import CaptchaRefresh from './CaptchaRefresh';
 import IPRegistration from './IPRegistration';
 import type { Discovery } from '../lib/types';
 
@@ -66,7 +67,13 @@ export default function AuthScreen({ discovery, theme, onThemeChange, onAuthenti
     {meta?.setup_required && <p role="alert">{t('请先在 nps.conf 配置管理员用户名和凭据')}</p>}
     <form onSubmit={submit} className="form-grid">
       <div className="field full"><label htmlFor="auth-username">{t('用户名')}</label><input id="auth-username" name="username" required autoFocus autoComplete="username" /></div><div className="field full"><label htmlFor="auth-password">{t('密码')}</label><input id="auth-password" name="password" type="password" required={view === 'register'} autoComplete={view === 'login' ? 'current-password' : 'new-password'} /></div>{view === 'login' && <div className="field full"><label htmlFor="auth-totp">{t('一次性验证码')}</label><input id="auth-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" placeholder={t('未启用可留空')} /></div>}
-      {captcha && <div className="field full"><label htmlFor="captcha-answer">{t('图形验证码')}</label><div className="captcha-row"><input key={captcha.id} id="captcha-answer" name="captcha_answer" required={view === 'register'} autoComplete="off" /><button type="button" className="captcha-refresh" onClick={() => void refreshCaptcha().catch(error => notify(error.message, 'error'))} title={t('换一张')}><img className="captcha-image" src={`${captcha.url}?_=${captcha.id}`} alt={t('验证码')} width="80" height="36" /></button></div></div>}
+      {captcha && <div className="field full">
+        <label htmlFor="captcha-answer">{t('图形验证码')}</label>
+        <div className="captcha-row">
+          <input key={captcha.id} id="captcha-answer" name="captcha_answer" required={view === 'register'} autoComplete="off" />
+          <CaptchaRefresh src={`${captcha.url}?_=${captcha.id}`} onRefresh={() => void refreshCaptcha().catch(error => notify(error.message, 'error'))} />
+        </div>
+      </div>}
       <div className="field full"><button className="btn primary" style={{ width: '100%', minHeight: 42 }} disabled={busy || !meta} type="submit">{busy ? <><LoaderCircle className="boot-mark" style={{ width: 16, height: 16 }} />{t('处理中…')}</> : t(view === 'login' ? '登录' : '注册')}</button></div>
     </form>
     {discovery.features.allow_user_register && <button className="btn" style={{ width: '100%', marginTop: 10, borderColor: 'transparent', background: 'transparent' }} onClick={() => setView(view === 'login' ? 'register' : 'login')}>{t(view === 'login' ? '没有账号？立即注册' : '已有账号？返回登录')}</button>}

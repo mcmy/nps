@@ -143,7 +143,16 @@ function AppContent() {
   useEffect(() => { if (pages.length && !pages.includes(page)) selectPage(pages[0]); }, [pages, page, selectPage]);
 
   if (!discovery && !error) return <div className="boot-screen"><RefreshCw className="boot-mark" /></div>;
-  if (error || !discovery) return <div className="boot-screen"><div className="error-panel"><ServerCog /><h2>{t('无法连接管理服务')}</h2><p>{t(error || '服务返回了无效配置')}</p><button className="btn primary" onClick={() => void load()}><RefreshCw />{t('重试')}</button></div></div>;
+  if (error || !discovery) return <div className="boot-screen">
+    <div className="error-panel">
+      <ServerCog aria-hidden="true" />
+      <h2>{t('无法连接管理服务')}</h2>
+      <p>{t(error || '服务返回了无效配置')}</p>
+      <button type="button" className="btn primary" onClick={() => void load()}>
+        <RefreshCw aria-hidden="true" />{t('重试')}
+      </button>
+    </div>
+  </div>;
   if (!discovery.session.authenticated) return <><AuthScreen discovery={discovery} theme={theme} onThemeChange={() => setTheme(theme === 'light' ? 'dark' : 'light')} notify={notify} onAuthenticated={() => void load()} /><Toasts items={toasts} dismiss={id => setToasts(items => items.filter(item => item.id !== id))} /></>;
 
   async function logout() {
