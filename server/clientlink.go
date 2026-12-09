@@ -90,7 +90,11 @@ func (m *managedTunnel) Close() error {
 }
 
 func (s *Server) restoreManagedTunnel(t *model.Tunnel) error {
-	return s.serveTunnel(t, s.newManagedTunnel(t), nil)
+	managed := s.newManagedTunnel(t)
+	// Rebind before returning from a rollback when both endpoints are ready.
+	// Start keeps retrying if a client or socket is temporarily unavailable.
+	_ = managed.prepare()
+	return s.serveTunnel(t, managed, nil)
 }
 
 func (s *Server) replaceManagedTunnel(previous, proposed *model.Tunnel, commit func() error) error {
