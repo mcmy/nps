@@ -407,16 +407,16 @@ func (c *udpConn) sendFrame(frame []byte) error {
 		body = b[udpHeadroom:]
 	}
 	if c.datagrams && len(body) <= c.lc.MaxDatagramPayload(0) {
+		err := c.lc.SendDatagram(0, body)
+		if err == nil {
+			return nil
+		}
 		if c.backlog != nil && c.backlog.limited.Load() {
-			// Expire complete datagrams before they become encrypted PIPE
-			// records. A queue drop must not re-enter as reliable bytes.
-			options := zmux.DatagramSendOptions{Deadline: zmux.Set(zmux.DatagramAfter(200 * time.Millisecond))}
-			err := c.lc.SendDatagramWith(0, body, options)
-			if _, dropped := errors.AsType[zmux.DatagramDroppedError](err); err == nil || dropped {
+			// Preserve the nested datagram queue's overload decision rather
+			// than enqueueing the same rejected packet as reliable bytes.
+			if _, dropped := errors.AsType[zmux.DatagramDroppedError](err); dropped {
 				return nil
 			}
-		} else if err := c.lc.SendDatagram(0, body); err == nil {
-			return nil
 		}
 	}
 	if !c.addressed {
