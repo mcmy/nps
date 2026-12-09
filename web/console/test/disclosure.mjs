@@ -2,10 +2,18 @@ import assert from 'node:assert/strict';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const focused = element => element.evaluate(node => node === document.activeElement);
+const inDrawerView = element => element.evaluate(node => {
+  const { left, right, top, bottom } = node.getBoundingClientRect();
+  const body = node.closest('.drawer-body');
+  const viewport = body.getBoundingClientRect();
+  return left >= viewport.left && right <= viewport.right && top >= viewport.top && bottom <= viewport.bottom &&
+    body.scrollWidth === body.clientWidth && node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+});
 
 export async function verifyFormDisclosure(browser, panel) {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1040, height: 840 } });
   page.setDefaultTimeout(10_000);
+  page.on('dialog', dialog => dialog.accept());
   const navigation = page.getByRole('navigation');
   const drawer = page.getByRole('dialog');
   const tabs = drawer.getByRole('tablist');
@@ -29,9 +37,9 @@ export async function verifyFormDisclosure(browser, panel) {
     const tunnel = await create('index/add', { client_id: String(client), type: 'tcp', port: '0', target: '127.0.0.1:8080' });
     const host = await create('index/addhost', { client_id: String(client), host: 'disclosure.example', scheme: 'http', target: '127.0.0.1:8080' });
 
-    for (const [pages, add, edit, expand, collapse, empty, showRow, hideRow] of [
-      [['客户端', '隧道', '域名代理'], '新增', '编辑', '展开全部', '折叠全部', '没有匹配的数据', '展开客户端信息', '收起客户端信息'],
-      [['Clients', 'Tunnels', 'Host proxies'], 'Add', 'Edit', 'Expand all', 'Collapse all', 'No matching data', 'Expand client information', 'Collapse client information'],
+    for (const [pages, add, edit, expand, collapse, cancel, empty, showRow, hideRow] of [
+      [['客户端', '隧道', '域名代理'], '新增', '编辑', '展开', '收起', '取消', '没有匹配的数据', '展开客户端信息', '收起客户端信息'],
+      [['Clients', 'Tunnels', 'Host proxies'], 'Add', 'Edit', 'Expand', 'Collapse', 'Cancel', 'No matching data', 'Expand client information', 'Collapse client information'],
     ]) {
       for (const [index, id] of [client, tunnel, host].entries()) {
         await button(navigation, pages[index]).click();
@@ -62,45 +70,60 @@ export async function verifyFormDisclosure(browser, panel) {
         assert.equal(await button(page, expand).count(), 0);
         assert.equal(await button(page, collapse).count(), 0);
 
+        const addButton = button(page.locator('.page-actions'), add);
         const editRow = button(row, edit);
-        for (const trigger of [button(page.locator('.page-actions'), add), editRow]) {
+        for (const [trigger, width] of [[addButton, 1040], [editRow, 1040], [addButton, 375]]) {
           if (trigger === editRow) await search.fill('');
+          await page.setViewportSize({ width, height: width === 375 ? 812 : 840 });
           await trigger.press('Enter');
           await tabs.waitFor();
           const firstTab = tabs.getByRole('tab').first();
           const lastTab = tabs.getByRole('tab').last();
           const expandButton = button(drawer, expand);
           const collapseButton = button(drawer, collapse);
+          const cancelButton = button(drawer, cancel);
           assert.equal(await expandButton.getAttribute('aria-expanded'), 'false');
           assert.equal(await visiblePanels.count(), 1);
-          assert(await expandButton.evaluate(node => node.parentElement.previousElementSibling.matches('[role=tablist]')));
+          const field = drawer.locator(index === 2 ? 'input[name=host]' : 'input[name=remark]');
+          await field.fill('disclosure-draft.example');
           await firstTab.press('End');
           assert(await focused(lastTab));
           assert.equal(await lastTab.getAttribute('aria-selected'), 'true');
           assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
-          await page.keyboard.press('Tab');
+          assert(await expandButton.evaluate(node => node.parentElement.matches('.resource-form > :last-child') &&
+            [...node.parentElement.parentElement.querySelectorAll('.tab-panel:not([hidden])')].every(panel =>
+              panel.getBoundingClientRect().bottom <= node.getBoundingClientRect().top)));
+          await cancelButton.press('Shift+Tab');
           assert(await focused(expandButton));
+          await page.waitForFunction(() => document.activeElement === document.elementFromPoint(
+            document.activeElement.getBoundingClientRect().left + 4, document.activeElement.getBoundingClientRect().top + 4));
+          assert(await inDrawerView(expandButton));
           await page.keyboard.press('Enter');
-          assert(await focused(collapseButton));
+          assert(await focused(visiblePanels.first().getByRole('heading').first()));
           assert.equal(await collapseButton.getAttribute('aria-expanded'), 'true');
           assert(await collapseButton.evaluate(node => node.getAttribute('aria-controls').split(' ').every(id => !document.getElementById(id).hidden)));
           assert.equal(await tabs.count(), 0);
           assert.equal(await visiblePanels.count(), await groupPanels.count());
+          assert.equal(await field.inputValue(), 'disclosure-draft.example');
+          await cancelButton.press('Shift+Tab');
+          assert(await focused(collapseButton));
+          assert(await inDrawerView(collapseButton));
           await page.keyboard.press('Space');
           assert(await focused(expandButton));
+          assert(await inDrawerView(expandButton));
           assert.equal(await expandButton.getAttribute('aria-expanded'), 'false');
           assert.equal(await visiblePanels.count(), 1);
           assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
-          await page.keyboard.press('Shift+Tab');
-          assert(await focused(lastTab));
+          assert.equal(await field.inputValue(), 'disclosure-draft.example');
           await page.keyboard.press('Escape');
           await drawer.waitFor({ state: 'detached' });
           assert(await focused(trigger));
         }
+        await page.setViewportSize({ width: 1040, height: 840 });
       }
       if (add === '新增') await button(page, '切换语言').click();
     }
-    console.log('passed: client, tunnel and host create/edit disclosure in Chinese and English, keyboard focus, empty results, and 1040px search and filters');
+    console.log('passed: client, tunnel and host disclosure in Chinese and English at 1040px and 375px, draft values, keyboard focus, empty results and search/filter layout');
   } finally {
     await page.context().close();
   }

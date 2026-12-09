@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
 import { useDraft, useSaveShortcut } from '../lib/draft';
@@ -248,6 +248,14 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const groupNames = groupOrder[resource].filter(name => groups.has(name));
   const activeGroup = groupNames.includes(group) ? group : '基础';
   const additionalPanels = groupNames.map((name, index) => name === activeGroup ? '' : `${formID}-panel-${index}`).filter(Boolean);
+  function toggleGroups(event: MouseEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    flushSync(() => setExpandAll(!expandAll));
+    // Start at the first revealed group, or return to the control below the restored group.
+    const target = expandAll ? button : document.getElementById(additionalPanels[0])?.querySelector<HTMLElement>('h3');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+  }
   const renderField = (field: Field) => {
     const name = field.key;
     const value = values?.[name] ?? '';
@@ -340,16 +348,9 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       }}>{groupNames.map((name, index) => <button className={`tab ${activeGroup === name ? 'active' : ''}`}
         type="button" role="tab" id={`${formID}-tab-${index}`} aria-controls={`${formID}-panel-${index}`}
         key={name} aria-selected={activeGroup === name} tabIndex={activeGroup === name ? 0 : -1} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>}
-      {additionalPanels.length > 0 && <div className="form-group-actions">
-        <button type="button" className="link-btn" aria-expanded={expandAll} aria-controls={additionalPanels.join(' ')}
-          onClick={() => setExpandAll(value => !value)}>
-          {expandAll ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-          {t(expandAll ? '折叠全部' : '展开全部')}
-        </button>
-      </div>}
       {groupNames.map((name, index) => <div className="tab-panel" role={expandAll ? undefined : 'tabpanel'} id={`${formID}-panel-${index}`}
         aria-labelledby={expandAll ? undefined : `${formID}-tab-${index}`} key={name} hidden={!expandAll && activeGroup !== name} data-editor-group={name}>
-        {expandAll && <h3>{t(name)}</h3>}
+        {expandAll && <h3 tabIndex={-1}>{t(name)}</h3>}
         <div className="form-grid">
           {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? t(fieldError.message) : undefined} actions={actions} value={values.client_id}
             initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
@@ -374,6 +375,13 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         <button type="button" className="btn" disabled={busy} onClick={reuseCertificate}>{t('复用证书')}</button>
       </div>}
       </div>)}
+      {additionalPanels.length > 0 && <div className="form-group-actions">
+        <button type="button" className="link-btn" aria-expanded={expandAll} aria-controls={additionalPanels.join(' ')}
+          onClick={toggleGroups}>
+          {t(expandAll ? '收起' : '展开')}
+          {expandAll ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+        </button>
+      </div>}
       </fieldset>
     </form>}
   </Drawer>;
