@@ -94,8 +94,8 @@ var (
 	KeyInstallID      = key(30, false, true)
 	KeyManagedNetwork = key(31, false, true)
 	// KeyIngressScope links a relayed stream to its CONFIG ingress budget.
-	KeyIngressClient = key(32, false, false)
-	KeyIngressScope  = key(33, false, false)
+	KeyIngressScope  = key(32, false, false)
+	KeyIngressClient = key(33, false, false)
 )
 
 // Common is the table of the common fields.
@@ -105,7 +105,7 @@ var Common = newSchema(
 	one(KeySeq), one(KeyTunnel), one(KeyAccess), one(KeyLinkKey), one(KeyConnMode), one(KeyScope),
 	one(KeyNameDest), many(KeyCompressAlg), one(KeyServerExit), one(KeyBackground),
 	one(KeyServerAddr), one(KeyTargetType), one(KeyProviderTarget), one(KeyVisitorOnly), one(KeyNoRelay), one(KeyRelayWatch), one(KeyLocalAddr),
-	one(KeyInstallID), one(KeyManagedNetwork), one(KeyIngressClient), one(KeyIngressScope),
+	one(KeyInstallID), one(KeyManagedNetwork), one(KeyIngressScope), one(KeyIngressClient),
 )
 
 // Capabilities (§2.3).
