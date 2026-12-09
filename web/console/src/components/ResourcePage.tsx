@@ -376,7 +376,9 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         fallback={hostClients.map(client => ({ value: String(client.id), label: client.remark ? `${client.id} · ${client.remark}` : String(client.id) }))}
         onChange={value => { setClientFilter(value); setPage(1); }} />}
       {spec.resource === 'tunnels' && <SinglePicker label={t('模式筛选')} value={tunnelMode}
-        options={[{ value: '', label: t('全部模式') }, ...tunnelModeOptions.map(option => ({ value: option.value, label: t(option.label) }))]}
+        options={[{ value: '', label: t('全部模式') }, ...tunnelModeOptions
+          .filter(option => option.value !== 'clientlink' || discovery.session.is_admin)
+          .map(option => ({ value: option.value, label: t(option.label) }))]}
         onChange={value => { setModeFilter(value); setPage(1); }} />}
       {spec.resource === 'hosts' && <>
         <SinglePicker label={t('连接状态')} value={hostOnline}
@@ -616,11 +618,19 @@ function ResourceConfiguration({ item, spec, discovery, notify }: {
   const { t } = useI18n();
   const client = spec.resource === 'clients';
   const host = spec.resource === 'hosts';
+  const managed = spec.resource === 'tunnels' && item.mode === 'clientlink';
   const cnf = client ? item.cnf : item.client?.cnf;
   const target = item.target_settings || {};
   const yesNo = (value: unknown) => t(value ? '是' : '否');
   const configured = (value: unknown) => t(value ? '已配置' : '未配置');
-  const rows: Array<[string, unknown]> = [
+  const rows: Array<[string, unknown]> = managed ? [
+    ['客户端 A（监听端）', item.client_id],
+    ['客户端 A 的监听地址', item.port],
+    ['客户端 B（目标端）', item.link_client_id],
+    ['客户端 B 的回环端口', item.link_target_port],
+    ['监听协议', item.link_protocol === 'all' ? 'TCP / UDP' : String(item.link_protocol || '').toUpperCase()],
+    ['连接方式', t(({ auto: '自动', relay: '仅中转', direct: '仅直连' } as Record<string, string>)[item.link_mode] || '')],
+  ] : [
     ['IP 白名单', item.white_ip_list], ['IP 黑名单', item.black_ip_list],
     ['名单优先级', t(item.ip_list_priority === 1 ? '白名单优先' : '黑名单优先')],
     ['仅允许已登记 IP', yesNo(item.registered_only)],
@@ -635,7 +645,7 @@ function ResourceConfiguration({ item, spec, discovery, notify }: {
     ['流量整形', discovery.features.shaping_enabled ? yesNo(cnf?.shaping) : undefined],
     ['验证密钥', !item.no_store && item.verify_key || undefined],
   );
-  else rows.push(
+  else if (!managed) rows.push(
     ['目标连接来源', t(target.local_proxy ? '由服务端连接' : '由客户端连接')],
     ['Proxy Protocol', target.proxy_protocol ?? 0],
     ['目标协议', host ? (item.target_is_https ? 'HTTPS' : 'HTTP') : item.target_type],
@@ -811,14 +821,14 @@ function renderCell(item: AnyRecord, key: string, kind = '', t: (value: string) 
     return <span className={`badge ${enabled ? 'ok' : 'off'}`}>{t(label)}</span>;
   }
   if (kind === 'bytes') {
-    if (key === 'relay_flow' && item.mode !== 'secret') return '—';
+    if (key === 'relay_flow' && !['secret', 'clientlink'].includes(item.mode)) return '—';
     return <span className="mono">{formatBytes(Number(value || 0), key.endsWith('_bps'))}{key.includes('rate') && '/s'}</span>;
   }
   if (kind === 'quota') return value == null ? t('无限制') : formatBytes(value);
   if (kind === 'quotaNumber') return value > 0 ? value : t('无限制');
   if (kind === 'rateLimit') return value > 0 ? formatBytes(value * 1024) + '/s' : t('无限制');
   if (kind === 'duration') return value == null ? t('无限制') : value <= 0 ? t('已到期') : formatDuration(value);
-  if (kind === 'direct') return item.mode === 'secret' ? `${formatBytes(item.direct_in)} / ${formatBytes(item.direct_out)}` : '—';
+  if (kind === 'direct') return ['secret', 'clientlink'].includes(item.mode) ? `${formatBytes(item.direct_in)} / ${formatBytes(item.direct_out)}` : '—';
   if (kind === 'pipe') return item.link?.pipe_list?.length
     ? item.link.pipe_list.map((pipe: AnyRecord, index: number) => <div key={index}>{pipeValue(pipe, key, t)}</div>) : '—';
   if (kind === 'time') return formatDateTime(value, t('无限制'), { dateStyle: 'short', timeStyle: 'short' });
@@ -875,7 +885,7 @@ function adaptLegacyItem(resource: string, item: AnyRecord) {
   result.direct_flow = result.direct_in + result.direct_out;
   result.total_bytes = result.inlet_flow + result.export_flow;
   result.service_total_bytes = result.total_bytes;
-  result.relay_flow = result.mode === 'secret' ? result.total_bytes : undefined;
+  result.relay_flow = ['secret', 'clientlink'].includes(result.mode) ? result.total_bytes : undefined;
   result.actual_flow = result.total_bytes * 2;
   result.flow_limit = flow.flow_limit > 0 ? flow.flow_limit * 1024 * 1024 : null;
   result.flow_remain = result.flow_limit === null ? null : result.flow_remain ?? result.flow_limit - result.total_bytes;
@@ -887,6 +897,10 @@ function adaptLegacyItem(resource: string, item: AnyRecord) {
   if (resource === 'tunnels') {
     result.listener_port = result.port;
     if (result.ports) result.port = result.ports;
+    if (result.mode === 'clientlink') {
+      result.port = tunnelAddress(result, result.server_ip);
+      result.target = `${result.link_client_id} · 127.0.0.1:${result.link_target_port}`;
+    }
   }
   return result;
 }

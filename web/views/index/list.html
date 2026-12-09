@@ -160,6 +160,10 @@
                 + item('word-downloadlimit', rateLimitText(row.DownloadLimit))
                 // speed and traffic columns the table may hide
                 + cols(['Speed', 'UploadRate', 'DownloadRate', 'DirectFlow', 'TotalFlow', 'ActualFlow', 'FlowRemain', 'TimeRemain', 'NowConn'])
+            if (row.Mode === 'clientlink') {
+                return detailGrid(detailSection('section-connection', cols(['Port', 'LinkClientID', 'LinkProtocol', 'LinkMode']))
+                    + detailSection('section-limits', usage));
+            }
             var transport = item('word-crypt', '<span langtag="word-' + row.Client.Cnf.Crypt + '"></span>')
                 + item('word-compress', '<span langtag="word-' + row.Client.Cnf.Compress + '"></span>')
                 + (row.Mode == 'secret' ? '' : item('word-ishttp', '<span langtag="word-' + row.IsHttp + '"></span>'))
