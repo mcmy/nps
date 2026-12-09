@@ -12,5 +12,5 @@ func CoreRecord(c *model.Client) (coreapi.ClientRecord, bool) {
 	if c.Id <= 0 || !public && !visitor && c.KeyKind != model.KeyControl {
 		return coreapi.ClientRecord{}, false
 	}
-	return coreapi.ClientRecord{ID: c.Id, VKey: c.VerifyKey, Enabled: c.Status, ConfigOnly: public, VisitorOnly: visitor, Crypt: public || visitor || c.Cnf != nil && c.Cnf.Crypt, Compress: c.Cnf.CompressList(), SchedulerDown: c.Cnf.SchedulerDownName(), SchedulerUp: c.Cnf.SchedulerUpName(), Shaping: c.Cnf != nil && c.Cnf.Shaping}, true
+	return coreapi.ClientRecord{ID: c.Id, VKey: c.VerifyKey, Enabled: c.Status, ConfigOnly: public, VisitorOnly: visitor, Crypt: public || visitor || c.Cnf != nil && c.Cnf.Crypt, Compress: c.Cnf.CompressList(), SchedulerDown: c.Cnf.SchedulerDownName(), SchedulerUp: c.Cnf.SchedulerUpName(), Shaping: c.Cnf != nil && c.Cnf.Shaping, IngressBPS: c.Rate.Limit()}, true
 }

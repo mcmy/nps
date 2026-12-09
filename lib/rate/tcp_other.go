@@ -2,11 +2,7 @@
 
 package rate
 
-import (
-	"net"
-
-	"github.com/djylb/byterate"
-)
+import "net"
 
 // Leave receive autotuning enabled on systems that expose only SO_RCVBUF.
-func tcpIngress(c net.Conn, _ *byterate.Group, _ bool) net.Conn { return c }
+func tcpIngress(c net.Conn, _ func() int64) net.Conn { return c }

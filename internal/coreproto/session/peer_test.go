@@ -106,6 +106,7 @@ type peerEnv struct {
 	askedExit atomic.Bool
 	// noRelay is what the grant's RelayAllowed denies.
 	noRelay atomic.Bool
+	ingress atomic.Int64
 }
 
 // setNoRelay changes what RelayAllowed reports and tells the watch.
@@ -145,12 +146,23 @@ func startPeerTarget(t *testing.T, serverExit bool, lanes int, usageEvery time.D
 	p := &peerEnv{punch: &quicPuncher{t: t}, echo: echo, usageEvery: usageEvery}
 	p.valid.Store(true)
 	p.env = startHooks(t, coreapi.Hooks{
+		Ingress: func(id int) []coreapi.IngressBudget {
+			if bps := p.ingress.Load(); id == 1 && bps > 0 {
+				return []coreapi.IngressBudget{{Scope: 14, BPS: bps}}
+			}
+			return nil
+		},
 		ResolveLink: func(client int, r coreapi.LinkResolve) (*coreapi.LinkGrant, error) {
 			if !bytes.Equal(r.AccessID, wire.AccessID([]byte("secret"))) || !r.Verify([]byte("secret")) {
 				return nil, linkError(wire.CodeNotAllowed)
 			}
 			p.askedExit.Store(r.ServerExit)
 			return &coreapi.LinkGrant{Tunnel: 7, Provider: 1, ServerExit: serverExit,
+				IngressScope: 14,
+				Ingress: func() (int64, int64, int64) {
+					bps := p.ingress.Load()
+					return bps, bps, 0
+				},
 				Policy: coreapi.LinkPolicy{Targets: []string{p.echo}},
 				Valid:  p.valid.Load,
 				Admit:  p.admit, Limiters: p.limiters,

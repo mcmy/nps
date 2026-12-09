@@ -50,6 +50,7 @@ func (s *Bridge) coreHooks() coreapi.Hooks {
 		Coordinate:   s.coreCoordinate,
 		ConfigUpload: s.coreConfigUpload,
 		Register:     s.coreRegister,
+		Ingress:      s.coreIngress,
 	}
 }
 

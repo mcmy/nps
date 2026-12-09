@@ -78,7 +78,7 @@ func linkError(code uint64) *coreapi.LinkError {
 // openLink opens the TCP or UDP stream of r on zc, on the side that is the
 // entry (§4.4, §4.5). peerAlgs is what the other side decompresses.
 func openLink(ctx context.Context, zc *zmux.Conn, r coreapi.LinkRequest, peerAlgs []uint64, limits CompressLimits) (net.Conn, error) {
-	o := wire.StreamOpen{Op: wire.OpTCP, WantReply: r.WantReply, LinkID: r.LinkID, Service: r.Service}
+	o := wire.StreamOpen{Op: wire.OpTCP, WantReply: r.WantReply, LinkID: r.LinkID, Service: r.Service, IngressScope: r.IngressScope}
 	if r.Network == coreapi.NetworkUDP {
 		o.Op = wire.OpUDP
 	} else {
@@ -196,6 +196,9 @@ func chooseCompress(want []string, peer []uint64) uint64 {
 
 // OpenLink implements coreapi.Session.
 func (s *serverSession) OpenLink(ctx context.Context, r coreapi.LinkRequest) (net.Conn, error) {
+	if !s.t.hello.HasCap(wire.CapIngress) {
+		r.IngressScope = 0
+	}
 	return openLink(ctx, s.zc, r, s.t.hello.CompressAlgs, s.a.limits)
 }
 

@@ -50,7 +50,8 @@ func TCPControl(limitBps int64) func(string, string, syscall.RawConn) error {
 // The group is the authoritative byte scheduler. Ingress tuning is advisory
 // and never accounts for bytes itself.
 func TCPIngress(c net.Conn, client *Rate, upload bool, entry ...*Directional) net.Conn {
-	return tcpIngress(c, connectionGroup(client, entry), upload)
+	group := connectionGroup(client, entry)
+	return tcpIngress(c, func() int64 { return tcpLimit(group, upload) })
 }
 
 func tcpLimit(group *byterate.Group, upload bool) int64 {

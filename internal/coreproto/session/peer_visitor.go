@@ -282,7 +282,17 @@ func (v *Visitor) OpenLink(ctx context.Context, r coreapi.LinkRequest) (net.Conn
 	}
 	if l.exit != nil {
 		r.LinkID = l.id
-		return openLink(ctx, l.exitSession.zc, r, nil, l.exitSession.d.limits)
+		c, err := openLink(ctx, l.exitSession.zc, r, nil, l.exitSession.d.limits)
+		if err != nil || l.ingressScope == 0 {
+			return c, err
+		}
+		budgets, release := l.exitSession.producer(ctx, l.ingressScope, l.ingressClient, true)
+		if udp, ok := c.(*udpConn); ok {
+			relayProducer(budgets).packets(udp)
+			udp.releaseProducer = release
+			return udp, nil
+		}
+		return &producerConn{Conn: relayProducer(budgets).stream(c, true), release: sync.OnceFunc(release)}, nil
 	}
 	return openLink(ctx, l.zc, r, l.peerAlgs, v.cfg.Outer.d.limits)
 }
@@ -303,10 +313,11 @@ func peerCompressAlgs(q zmux.PipeIO) []uint64 {
 
 // visitorLink is a live link: the nested session and its paths.
 type visitorLink struct {
-	v    *Visitor
-	id   uint64
-	mode uint64
-	key  []byte
+	v                           *Visitor
+	id                          uint64
+	mode                        uint64
+	key                         []byte
+	ingressScope, ingressClient uint64
 
 	// server_exit only: the LINK stream that keeps the link and its session.
 	exit        *linkConn
@@ -413,6 +424,7 @@ func (v *Visitor) makeLink(ctx context.Context) (_ *visitorLink, err error) {
 	}
 	_ = lc.SetReadDeadline(time.Time{})
 	l := &visitorLink{v: v, id: r.LinkID, mode: r.ConnMode, key: r.LinkKey,
+		ingressScope: r.IngressScope, ingressClient: r.IngressClient,
 		backoff: backoff.New(backoff.Config{Initial: 2 * time.Second, Max: punchMaxBackoff}, nil)}
 	if r.ServerExit {
 		l.exit, l.exitSession = lc, s
@@ -542,7 +554,8 @@ func (l *visitorLink) openRelay(ctx context.Context) (zmux.PipeIO, error) {
 		return zmux.PipeIO{}, err
 	}
 	p.R = &refusalReader{ReadCloser: p.R, refused: &l.refused}
-	return relayPipe(p), nil
+	budgets, release := s.producer(ctx, l.ingressScope, l.ingressClient, true)
+	return producerPipe(p, budgets, release), nil
 }
 
 // refusalReader notes a pipe the server refused or ended because the link

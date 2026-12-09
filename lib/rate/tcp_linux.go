@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/djylb/byterate"
 	"github.com/djylb/netx"
 	"golang.org/x/sys/unix"
 )
@@ -89,11 +88,10 @@ type tcpIngressConn struct {
 	net.Conn
 	mu     sync.Mutex
 	window *receiveWindow
-	group  *byterate.Group
-	upload bool
+	limit  func() int64
 }
 
-func tcpIngress(c net.Conn, group *byterate.Group, upload bool) net.Conn {
+func tcpIngress(c net.Conn, limit func() int64) net.Conn {
 	// Limit socket inspection to wrappers known to carry this one TCP
 	// connection. Changing the receive window of a multiplexed carrier
 	// would also change unrelated streams.
@@ -101,9 +99,9 @@ func tcpIngress(c net.Conn, group *byterate.Group, upload bool) net.Conn {
 	for {
 		switch v := raw.(type) {
 		case *net.TCPConn:
-			if tcpLimit(group, upload) > 0 {
+			if limit() > 0 {
 				if window := newReceiveWindow(v); window != nil {
-					return &tcpIngressConn{Conn: c, window: window, group: group, upload: upload}
+					return &tcpIngressConn{Conn: c, window: window, limit: limit}
 				}
 			}
 			return c
@@ -119,7 +117,7 @@ func tcpIngress(c net.Conn, group *byterate.Group, upload bool) net.Conn {
 
 func (c *tcpIngressConn) Read(p []byte) (int, error) {
 	c.mu.Lock()
-	c.window.update(tcpLimit(c.group, c.upload))
+	c.window.update(c.limit())
 	c.mu.Unlock()
 	return c.Conn.Read(p)
 }

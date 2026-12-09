@@ -124,6 +124,7 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 	isLocal := s.AllowLocalProxy && route.Target.LocalProxy || s.Task.Client.Id < 0
 	link := conn.NewLink(conn.LinkUDP, route.Target.TargetStr, s.Task.Client.Cnf.Crypt, s.Task.Client.Cnf.Compress, addr.String(), isLocal)
 	link.Option.Node = route.Node
+	link.Option.IngressScope = s.Task.IngressScope()
 	clientConn, err := s.Bridge.Session(s.Task.Client.Id).OpenLink(link, s.Task.Id)
 	if err != nil {
 		relayFailed(s.Task, route.Target.TargetStr, err)

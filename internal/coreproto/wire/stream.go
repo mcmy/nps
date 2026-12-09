@@ -89,11 +89,12 @@ var (
 	keyCfgHealth         = key(7, false, true)
 	keyCfgRecord         = key(8, false, false)
 	keyCfgCompress       = key(9, false, false)
+	keyCfgIngress        = key(10, false, true)
 )
 
 var configSchema = newSchema(
 	many(keyCfgCarrier), one(keyCfgMaxPipes), one(keyCfgSchedulerUp), one(keyCfgSessionOptions),
-	many(keyCfgListener), one(keyCfgShaping), many(keyCfgHealth), one(keyCfgRecord), one(keyCfgCompress),
+	many(keyCfgListener), one(keyCfgShaping), many(keyCfgHealth), one(keyCfgRecord), one(keyCfgCompress), many(keyCfgIngress),
 )
 
 // session_options fields (§5).
@@ -135,7 +136,21 @@ type Snapshot struct {
 	Health []HealthGroup
 	// Shaping is the bundle, opaque here (§5); nil for none.
 	Shaping []byte
+	Ingress []IngressBudget
 }
+
+// IngressBudget is a positive byte rate in an authenticated CONFIG snapshot.
+// Scope 0 is server-wide, 1 is the NPC's client, and larger scopes identify
+// the entry. Omission clears that budget.
+type IngressBudget struct {
+	Scope uint64
+	BPS   int64
+}
+
+// IngressUpload distinguishes the upload budget of an entry from download.
+// The data link uses the unmarked scope, and its direction picks the budget.
+const IngressUpload = 1 << 61
+const IngressPeerClient = 1 << 60
 
 // AppendSnapshot appends the fields of s, default values omitted.
 func AppendSnapshot(b []byte, s *Snapshot) []byte {
@@ -167,6 +182,14 @@ func AppendSnapshot(b []byte, s *Snapshot) []byte {
 	if s.Compress != 0 {
 		b = AppendUint(b, keyCfgCompress, s.Compress)
 	}
+	for _, v := range s.Ingress {
+		if v.BPS > 0 {
+			var raw [16]byte
+			data := AppendVarint(raw[:0], v.Scope)
+			data = AppendVarint(data, min(uint64(v.BPS), 1<<62-1))
+			b = AppendBytes(b, keyCfgIngress, data)
+		}
+	}
 	return b
 }
 
@@ -190,6 +213,16 @@ func ParseSnapshot(b []byte) (Snapshot, error) {
 			}
 		case keyCfgShaping:
 			s.Shaping = f.Data
+		case keyCfgIngress:
+			scope, n, err := ReadVarint(f.Data)
+			if err != nil {
+				return ErrMalformed
+			}
+			bps, m, err := ReadVarint(f.Data[n:])
+			if err != nil || n+m != len(f.Data) || bps == 0 {
+				return ErrMalformed
+			}
+			s.Ingress = append(s.Ingress, IngressBudget{Scope: scope, BPS: int64(bps)})
 		case keyCfgHealth:
 			g, ok, err := parseHealthGroup(f.Data)
 			if err != nil {
@@ -248,6 +281,7 @@ type StreamOpen struct {
 	Compress       uint64
 	Service        []byte
 	LinkID         uint64
+	IngressScope   uint64
 }
 
 // AppendStreamOpen encodes o in id order; the result is at most MaxOpenInfo
@@ -285,6 +319,9 @@ func AppendStreamOpen(o *StreamOpen) ([]byte, error) {
 	}
 	if o.ProviderTarget {
 		b = AppendUint(b, KeyProviderTarget, 1)
+	}
+	if o.IngressScope != 0 {
+		b = AppendUint(b, KeyIngressScope, o.IngressScope)
 	}
 	if len(b) > MaxOpenInfo {
 		return nil, ErrMalformed
@@ -331,6 +368,8 @@ func ParseStreamOpen(op Op, fields []byte) (StreamOpen, error) {
 				return ErrMalformed
 			}
 			o.ProviderTarget = true
+		case KeyIngressScope:
+			o.IngressScope = f.Value
 		}
 		return err
 	})

@@ -340,7 +340,7 @@ type corePath struct{ s coreapi.Session }
 func (p corePath) open(clientId int, link *conn.Link) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), linkOpenTimeout(link))
 	defer cancel()
-	req := coreapi.LinkRequest{Source: link.RemoteAddr, WantReply: link.Option.NeedAck, Compress: link.Option.Compress}
+	req := coreapi.LinkRequest{Source: link.RemoteAddr, WantReply: link.Option.NeedAck, Compress: link.Option.Compress, IngressScope: link.Option.IngressScope}
 	if id, ok := model.ParseServiceTarget(link.Host); ok {
 		req.Service = id
 		req.Network = coreapi.NetworkTCP

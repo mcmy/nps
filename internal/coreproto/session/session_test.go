@@ -105,7 +105,7 @@ func startFull(t *testing.T, carrier string, opts Options, extra coreapi.Hooks, 
 	e.ctx = ctx
 	var hookWG sync.WaitGroup
 	if err := a.Start(ctx, coreapi.Hooks{
-		ResolveLink: extra.ResolveLink, Coordinate: extra.Coordinate,
+		ResolveLink: extra.ResolveLink, Coordinate: extra.Coordinate, Ingress: extra.Ingress,
 		Online: func(s coreapi.Session) {
 			if extra.Online != nil {
 				extra.Online(s)

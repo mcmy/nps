@@ -752,6 +752,12 @@ func (a *Acceptor) handle(ctx context.Context, zc *zmux.Conn) {
 // shaping follows what it carries.
 func (a *Acceptor) snapshotOf(s *serverSession) *wire.Snapshot {
 	snap := &wire.Snapshot{Session: a.sessionOpts}
+	if s.t.hello.HasCap(wire.CapIngress) {
+		if h := a.hooks.Load(); h != nil && h.Ingress != nil {
+			snap.Ingress = h.Ingress(s.ClientID())
+		}
+		snap.Ingress = a.peerIngress(s, snap.Ingress)
+	}
 	if s.CanHealth() {
 		snap.Health = s.healthGroups()
 	}
@@ -836,6 +842,11 @@ func (a *Acceptor) ClientChanged(r coreapi.ClientRecord) {
 	sessions := a.sessionsOf(r.ID)
 	for _, s := range sessions {
 		s.zc.SetScheduler(schedulerNamed(r.SchedulerDown))
+	}
+	// An edited provider's client rate also affects visitors of its links.
+	if old != nil && old.IngressBPS != r.IngressBPS {
+		a.kickIngress(r.ID)
+		a.kickIngressVisitors(r.ID)
 	}
 	switch {
 	case !r.Enabled || old != nil && old.VKey != r.VKey:

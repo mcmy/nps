@@ -396,6 +396,7 @@ func (s *DbUtils) SaveGlobal(t *model.Glob) error {
 	t.ApplyLimits()
 	s.JsonDb.Global = t
 	logStoreError(s.JsonDb.StoreGlobalToJsonFile())
+	s.JsonDb.notifyEntriesChanged()
 	return nil
 }
 
