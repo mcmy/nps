@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,11 +20,11 @@ func TestUpdateCapAdvertisedByConfig(t *testing.T) {
 		if got := h.HasCap(wire.CapUpdate); got != can {
 			t.Fatalf("canUpdate=%v: hello has update = %v", can, got)
 		}
-		if !h.HasCap(wire.CapLink) || !h.HasCap(wire.CapHealth) || !h.HasCap(wire.CapShaping) {
+		if !h.HasCap(wire.CapLink) || !h.HasCap(wire.CapHealth) || !h.HasCap(wire.CapShaping) || !h.HasCap(wire.CapIngress) {
 			t.Fatalf("canUpdate=%v: other capabilities lost: %v", can, h.Caps)
 		}
 	}
-	if len(clientCaps) != 3 {
+	if !slices.Equal(clientCaps, []uint64{wire.CapLink, wire.CapHealth, wire.CapShaping, wire.CapIngress}) {
 		t.Fatalf("clientCaps was changed by an advertisement: %v", clientCaps)
 	}
 }

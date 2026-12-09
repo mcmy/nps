@@ -151,8 +151,15 @@ func TestManagedClientLink(t *testing.T) {
 			{"target client", func(limit int) { b.Rate.ResetLimit(int64(limit) * 1024) }},
 		} {
 			t.Run(step.name, func(t *testing.T) {
-				defer step.change(0)
-				step.change(1)
+				change := func(limit int) {
+					t.Helper()
+					step.change(limit)
+					if err := db.PersistClients(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				defer change(0)
+				change(1)
 				payload := bytes.Repeat([]byte{0xc7}, 16<<10)
 				got := make([]byte, len(payload))
 				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -164,7 +171,7 @@ func TestManagedClientLink(t *testing.T) {
 				if !errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Fatalf("live cap did not delay the existing relay: received %d bytes, err=%v", n, err)
 				}
-				step.change(0)
+				change(0)
 				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 				if _, err := io.ReadFull(c, got[n:]); err != nil || !bytes.Equal(got, payload) {
 					t.Fatalf("cleared cap did not resume the existing relay: %v", err)

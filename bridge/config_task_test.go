@@ -84,6 +84,7 @@ func TestConfigPortTaskCarriesFields(t *testing.T) {
 		"RunStatus": true, "NowConn": true, "IsHttp": true, "Routes": true, "Ports": true, "TargetAddr": true,
 		"IpListPriority": true, "BlackIpList": true, "WhiteIpList": true, "RegisteredOnly": true,
 		"UserAuth": true, "HealthConfig": true, "Compress": true, "Generated": true, "ServiceKind": true, "ServiceName": true,
+		"LinkClientID": true, "LinkTargetPort": true, "LinkProtocol": true, "LinkMode": true, "LinkRateLimit": true,
 	}
 	client := model.NewClient("vk", false, false)
 	sent := sentTask()
