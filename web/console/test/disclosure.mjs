@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+
+const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+const focused = element => element.evaluate(node => node === document.activeElement);
+
+export async function verifyFormDisclosure(browser, panel) {
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1040, height: 840 } });
+  page.setDefaultTimeout(10_000);
+  const navigation = page.getByRole('navigation');
+  const drawer = page.getByRole('dialog');
+  const tabs = drawer.getByRole('tablist');
+  const groupPanels = drawer.locator('[data-editor-group]');
+  const visiblePanels = groupPanels.filter({ visible: true });
+
+  async function create(path, form) {
+    const result = await (await page.request.post(panel + '/api/v1/' + path, { form })).json();
+    assert.equal(result.status, 1, JSON.stringify(result));
+    return result.id;
+  }
+
+  try {
+    await page.goto(panel + '/');
+    await page.locator('#auth-username').fill('admin');
+    await page.locator('#auth-password').fill('console-fixture');
+    await button(page, '登录').click();
+    await button(page, '退出登录').waitFor();
+
+    const client = await create('client/add', { remark: 'disclosure-client' });
+    const tunnel = await create('index/add', { client_id: String(client), type: 'tcp', port: '0', target: '127.0.0.1:8080' });
+    const host = await create('index/addhost', { client_id: String(client), host: 'disclosure.example', scheme: 'http', target: '127.0.0.1:8080' });
+
+    for (const [pages, add, edit, expand, collapse, empty, showRow, hideRow] of [
+      [['客户端', '隧道', '域名代理'], '新增', '编辑', '展开全部', '折叠全部', '没有匹配的数据', '展开客户端信息', '收起客户端信息'],
+      [['Clients', 'Tunnels', 'Host proxies'], 'Add', 'Edit', 'Expand all', 'Collapse all', 'No matching data', 'Expand client information', 'Collapse client information'],
+    ]) {
+      for (const [index, id] of [client, tunnel, host].entries()) {
+        await button(navigation, pages[index]).click();
+        const row = page.locator('#resource-' + id);
+        await row.waitFor();
+        const toolbar = page.locator('.resource-page > .toolbar');
+        const search = toolbar.getByRole('textbox');
+        const bounds = await toolbar.evaluate(element => Array.from(element.querySelectorAll(':scope > :is(.search, .single-picker, .toolbar-count)'), child => {
+          const { left, right, top } = child.getBoundingClientRect();
+          return { left, right, top };
+        }));
+        for (const [position, { left, right, top }] of bounds.entries()) {
+          assert(right <= 1040 && right > left, `${pages[index]} control ${position}: ${left}–${right}`);
+          if (position > 0) assert(left >= bounds[position - 1].right && Math.abs(top - bounds[0].top) <= 12);
+        }
+
+        if (index === 0) {
+          const otherRow = page.locator('#resource--1');
+          await button(row, showRow).press('Enter');
+          assert.equal(await button(row, hideRow).getAttribute('aria-expanded'), 'true');
+          assert.equal(await button(otherRow, showRow).getAttribute('aria-expanded'), 'false');
+          await button(row, hideRow).press('Space');
+          assert.equal(await button(row, showRow).getAttribute('aria-expanded'), 'false');
+        }
+
+        await search.fill('no-disclosure-result');
+        await page.getByText(empty, { exact: true }).waitFor();
+        assert.equal(await button(page, expand).count(), 0);
+        assert.equal(await button(page, collapse).count(), 0);
+
+        const editRow = button(row, edit);
+        for (const trigger of [button(page.locator('.page-actions'), add), editRow]) {
+          if (trigger === editRow) await search.fill('');
+          await trigger.press('Enter');
+          await tabs.waitFor();
+          const firstTab = tabs.getByRole('tab').first();
+          const lastTab = tabs.getByRole('tab').last();
+          const expandButton = button(drawer, expand);
+          const collapseButton = button(drawer, collapse);
+          assert.equal(await expandButton.getAttribute('aria-expanded'), 'false');
+          assert.equal(await visiblePanels.count(), 1);
+          assert(await expandButton.evaluate(node => node.parentElement.previousElementSibling.matches('[role=tablist]')));
+          await firstTab.press('End');
+          assert(await focused(lastTab));
+          assert.equal(await lastTab.getAttribute('aria-selected'), 'true');
+          assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
+          await page.keyboard.press('Tab');
+          assert(await focused(expandButton));
+          await page.keyboard.press('Enter');
+          assert(await focused(collapseButton));
+          assert.equal(await collapseButton.getAttribute('aria-expanded'), 'true');
+          assert(await collapseButton.evaluate(node => node.getAttribute('aria-controls').split(' ').every(id => !document.getElementById(id).hidden)));
+          assert.equal(await tabs.count(), 0);
+          assert.equal(await visiblePanels.count(), await groupPanels.count());
+          await page.keyboard.press('Space');
+          assert(await focused(expandButton));
+          assert.equal(await expandButton.getAttribute('aria-expanded'), 'false');
+          assert.equal(await visiblePanels.count(), 1);
+          assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
+          await page.keyboard.press('Shift+Tab');
+          assert(await focused(lastTab));
+          await page.keyboard.press('Escape');
+          await drawer.waitFor({ state: 'detached' });
+          assert(await focused(trigger));
+        }
+      }
+      if (add === '新增') await button(page, '切换语言').click();
+    }
+    console.log('passed: client, tunnel and host create/edit disclosure in Chinese and English, keyboard focus, empty results, and 1040px search and filters');
+  } finally {
+    await page.context().close();
+  }
+}

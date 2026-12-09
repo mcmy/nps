@@ -14,10 +14,11 @@ import { verifyModernReview } from './review.mjs';
 import { verifyLocalProxy } from './local-proxy.mjs';
 import { verifyKeyboardFocus } from './focus.mjs';
 import { verifyLanguage } from './language.mjs';
+import { verifyFormDisclosure } from './disclosure.mjs';
 
 const binary = process.argv[2];
-const localProxyOnly = process.argv[3] === '--local-proxy';
-if (!binary) throw new Error('Usage: npm run test:browser -- /path/to/nps [--local-proxy]');
+const suite = process.argv[3];
+if (!binary) throw new Error('Usage: npm run test:browser -- /path/to/nps [--local-proxy | --disclosure]');
 
 async function freePort() {
   const listener = createServer();
@@ -107,12 +108,16 @@ try {
   await symlink(fileURLToPath(new URL('../../', import.meta.url)), join(fixture, 'web'), 'dir');
   stop = await start('modern');
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
-  await verifyLocalProxy(browser, panel);
-  if (!localProxyOnly) await verifyConsoles(browser, async mode => {
-    await stop();
-    stop = undefined;
-    stop = await start(mode);
-  });
+  if (suite === '--disclosure') {
+    await verifyFormDisclosure(browser, panel);
+  } else {
+    await verifyLocalProxy(browser, panel);
+    if (suite !== '--local-proxy') await verifyConsoles(browser, async mode => {
+      await stop();
+      stop = undefined;
+      stop = await start(mode);
+    });
+  }
 } finally {
   await browser?.close();
   await stop?.();

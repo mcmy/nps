@@ -725,6 +725,12 @@ label.field :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
 .drawer-foot { flex-wrap: wrap; }
 .drawer-body { overscroll-behavior: contain; min-height: 0; }
 .resource-form > .tabs { position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.form-group-actions { display: flex; justify-content: flex-end; padding-top: 4px; }
+.form-group-actions .link-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding-inline: 6px; border-radius: var(--radius); font-size: 12px; }
+.form-group-actions .link-btn:not(:disabled):hover { background: var(--brand-soft); }
+.form-group-actions .link-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.form-group-actions .link-btn:disabled { opacity: .48; cursor: not-allowed; }
+.form-group-actions ~ .tab-panel { padding-top: 8px; }
 .editor-fields { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .resource-form .mode-field > span { display: block; font-size: 12px; font-weight: 650; margin-bottom: 7px; }
 body:has(.drawer-backdrop) .toast-region { left: 18px; right: auto; }

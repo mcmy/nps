@@ -1,4 +1,4 @@
-import { KeyRound } from 'lucide-react';
+import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
@@ -247,6 +247,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   };
   const groupNames = groupOrder[resource].filter(name => groups.has(name));
   const activeGroup = groupNames.includes(group) ? group : '基础';
+  const additionalPanels = groupNames.map((name, index) => name === activeGroup ? '' : `${formID}-panel-${index}`).filter(Boolean);
   const renderField = (field: Field) => {
     const name = field.key;
     const value = values?.[name] ?? '';
@@ -328,10 +329,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       if (!expandAll && invalid && invalid !== activeGroup) flushSync(() => setGroup(invalid));
     }}>
       <fieldset className={`editor-fields resource-form ${expandAll ? 'expanded' : ''}`} disabled={busy} aria-busy={busy}>
-      {groupNames.length > 1 && <button type="button" className="btn" onClick={() => setExpandAll(value => !value)}>
-        {t(expandAll ? '折叠全部' : '展开全部')}
-      </button>}
-      {!expandAll && <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
+      {!expandAll && groupNames.length > 0 && <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         const index = groupNames.indexOf(activeGroup);
         event.preventDefault();
@@ -342,6 +340,13 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       }}>{groupNames.map((name, index) => <button className={`tab ${activeGroup === name ? 'active' : ''}`}
         type="button" role="tab" id={`${formID}-tab-${index}`} aria-controls={`${formID}-panel-${index}`}
         key={name} aria-selected={activeGroup === name} tabIndex={activeGroup === name ? 0 : -1} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>}
+      {additionalPanels.length > 0 && <div className="form-group-actions">
+        <button type="button" className="link-btn" aria-expanded={expandAll} aria-controls={additionalPanels.join(' ')}
+          onClick={() => setExpandAll(value => !value)}>
+          {expandAll ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+          {t(expandAll ? '折叠全部' : '展开全部')}
+        </button>
+      </div>}
       {groupNames.map((name, index) => <div className="tab-panel" role={expandAll ? undefined : 'tabpanel'} id={`${formID}-panel-${index}`}
         aria-labelledby={expandAll ? undefined : `${formID}-tab-${index}`} key={name} hidden={!expandAll && activeGroup !== name} data-editor-group={name}>
         {expandAll && <h3>{t(name)}</h3>}
