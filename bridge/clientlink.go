@@ -14,7 +14,6 @@ import (
 	"github.com/djylb/byterate"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/model"
-	"github.com/djylb/nps/lib/proxy"
 	"github.com/djylb/nps/lib/rate"
 )
 
@@ -282,12 +281,15 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 			return func() { x(); y(); z() }
 		},
 		Admit: func(stop func()) (func(), error) {
-			release, err := new(proxy.BaseServer).AcquireForwarding(a, t.ControlGroup())
-			if err != nil {
+			if !relayAllowed() || flowExpired(t.Flow) || flowExpired(a.Flow) || flowExpired(b.Flow) {
+				return nil, coreapi.LinkNotAllowed()
+			}
+			group := t.ControlGroup()
+			if err := group.Acquire(); err != nil {
 				return nil, err
 			}
 			unwatch := watchExpiry(stop, flows...)
-			return func() { unwatch(); release() }, nil
+			return sync.OnceFunc(func() { unwatch(); group.Release() }), nil
 		},
 		Limiters: func() (coreapi.Limiter, coreapi.Limiter) {
 			group := t.ControlGroup()

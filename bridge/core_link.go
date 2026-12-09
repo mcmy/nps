@@ -213,10 +213,8 @@ func watchExpiry(stop func(), flows ...*model.Flow) func() {
 	}
 }
 
-// pipeLimiter is the rate limits, the quota and the counting of a relay
-// (conn.CopyWaitGroup) for bytes the protocol forwards itself: reserved
-// before they pass and counted at once, less what is given back, so a long
-// PIPE counts while it runs.
+// pipeLimiter holds live rate ceilings, quota budgets and meters for
+// one direction of a PIPE. Managed PIPEs settle on carrier handoff.
 type pipeLimiter struct {
 	limit      byterate.Reserver
 	pipeFlow   *byterate.ReservationFlow
