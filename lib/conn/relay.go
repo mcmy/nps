@@ -99,10 +99,12 @@ func relayFlow(limit byterate.Limiter, counters []*byterate.Counter, flows []Flo
 	}
 	if task != nil {
 		f.First = func(b []byte) { detectHTTP(b, task, remote) }
-		if observer, ok := task.(interface{ SetObservedWebTransport(string) }); ok && !inbound {
-			f.First = func(b []byte) {
-				detectHTTP(b, task, remote)
-				observer.SetObservedWebTransport(webResponseTransport(b))
+		if entry, ok := task.(interface{ WebTransportObserver() func(string) }); ok && !inbound {
+			if observe := entry.WebTransportObserver(); observe != nil {
+				f.First = func(b []byte) {
+					detectHTTP(b, task, remote)
+					observe(webResponseTransport(b))
+				}
 			}
 		}
 	}

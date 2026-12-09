@@ -612,8 +612,6 @@ func (s *Server) serveTunnel(t *model.Tunnel, svr proxy.Service, commit func() e
 		}
 	}
 
-	// A new listener gets its own observations, including after a target edit.
-	t.SetObservedWebTransport("")
 	if commit != nil {
 		if err := commit(); err != nil {
 			if svr != nil {

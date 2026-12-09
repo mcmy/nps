@@ -80,8 +80,9 @@ type BaseServer struct {
 	AllowLocalProxy bool
 	sync.Mutex
 
-	lifecycleMu sync.Mutex
-	closed      bool
+	lifecycleMu    sync.Mutex
+	closed         bool
+	webObservation *model.WebTransportObservation // Set at construction for a listener that observes its responses.
 }
 
 // BindLocked runs bind under the lifecycle lock unless the server is closed.
@@ -261,11 +262,23 @@ func (s *BaseServer) pipeClientConn(target net.Conn, c *conn.Conn, link *conn.Li
 	var entry conn.Entry
 	if task != nil {
 		entry = task
+		if task == s.Task && s.webObservation != nil {
+			entry = listenerRelayEntry{Tunnel: task, observation: s.webObservation}
+		}
 	}
 	start := time.Now()
 	out, in := conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
 	connClosed(task, c.RemoteAddr(), link.Host, in, out, start)
 }
+
+// listenerRelayEntry retains the accepting listener even if forwarding starts
+// after the task has rebound. Legacy detection and rate limiting use the task.
+type listenerRelayEntry struct {
+	*model.Tunnel
+	observation *model.WebTransportObservation
+}
+
+func (e listenerRelayEntry) WebTransportObserver() func(string) { return e.observation.Record }
 
 const unauthorizedBytes = "HTTP/1.1 401 Unauthorized\r\n" +
 	"Content-Type: text/plain; charset=utf-8\r\n" +

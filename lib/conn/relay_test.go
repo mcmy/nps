@@ -234,6 +234,7 @@ func TestCopyWaitGroupDetectsHTTP(t *testing.T) {
 
 func TestWebTransportUsesBackendResponse(t *testing.T) {
 	tk := newRelayTask()
+	tk.NewWebTransportObservation().Start()
 	inbound := relayFlow(nil, nil, nil, tk, "", true)
 	outbound := relayFlow(nil, nil, nil, tk, "", false)
 	inbound.First([]byte("GET / HTTP/1.1\r\n"))

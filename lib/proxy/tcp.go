@@ -31,6 +31,7 @@ func NewTunnelModeServer(process process, bridge NetBridge, task *model.Tunnel, 
 		process:           process,
 		activeConnections: netx.ConnGroup{},
 	}
+	s.webObservation = task.NewWebTransportObservation()
 	s.socks5 = newSocks5Server(s)
 	s.httpProxy = newHTTPProxyServer(s)
 	return s
@@ -89,6 +90,7 @@ func (s *TunnelModeServer) Bind() error {
 		return err
 	}
 	return s.BindLocked(func() error {
+		s.webObservation.Start()
 		if s.udp != nil && s.socks5.UDPSocket == nil {
 			s.socks5.UDPSocket = socks5PacketConn(s.Bridge, s.Task, s.udp)
 		}
@@ -123,6 +125,7 @@ func (s *TunnelModeServer) Close() error {
 	var listener net.Listener
 	var unassignedUDP net.PacketConn
 	s.MarkClosed(func() {
+		s.webObservation.Close()
 		listener = s.listener
 		if s.socks5.UDPSocket == nil {
 			unassignedUDP = s.udp

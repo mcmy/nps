@@ -744,14 +744,15 @@ type Tunnel struct {
 	DestAclRules string // one rule per line
 	destAcl      *acl.Dest
 	SourceLists
-	NoStore      bool
-	IsHttp       bool
-	webTransport string // Recognized transport from the last sampled backend response.
-	HttpProxy    bool
-	Socks5Proxy  bool
-	LocalPath    string
-	StripPre     string
-	ReadOnly     bool
+	NoStore        bool
+	IsHttp         bool
+	webObservation *WebTransportObservation
+	webTransport   string
+	HttpProxy      bool
+	Socks5Proxy    bool
+	LocalPath      string
+	StripPre       string
+	ReadOnly       bool
 	// NoRelay keeps the server from relaying a secret tunnel's links: the
 	// visitor and the provider must reach each other directly.
 	NoRelay      bool `json:",omitempty"`
@@ -1452,11 +1453,61 @@ func (t *Tunnel) ObservedWebTransport() string {
 	return t.webTransport
 }
 
-// SetObservedWebTransport records a backend response or clears the observation.
-func (t *Tunnel) SetObservedWebTransport(transport string) {
+// WebTransportObservation belongs to one listener instance. Its state is
+// protected by the tunnel lock, alongside the observation read by the API.
+type WebTransportObservation struct {
+	tunnel  *Tunnel
+	started bool
+}
+
+// NewWebTransportObservation reserves an identity without changing the active
+// listener. A listener prepared for an edit may never be published.
+func (t *Tunnel) NewWebTransportObservation() *WebTransportObservation {
+	return &WebTransportObservation{tunnel: t}
+}
+
+// Start activates a listener's observation once, including on repeated binds.
+func (o *WebTransportObservation) Start() {
+	t := o.tunnel
 	t.Lock()
-	t.webTransport = transport
-	t.Unlock()
+	defer t.Unlock()
+	if !o.started {
+		o.started = true
+		t.webObservation = o
+		t.webTransport = ""
+	}
+}
+
+// Close retires the observation only if this listener still owns it.
+func (o *WebTransportObservation) Close() {
+	t := o.tunnel
+	t.Lock()
+	defer t.Unlock()
+	if t.webObservation == o {
+		t.webObservation = nil
+		t.webTransport = ""
+	}
+}
+
+// Record accepts samples only from the listener that is currently active.
+func (o *WebTransportObservation) Record(transport string) {
+	t := o.tunnel
+	t.Lock()
+	defer t.Unlock()
+	if t.webObservation == o {
+		t.webTransport = transport
+	}
+}
+
+// WebTransportObserver captures the current listener for a relay that is
+// started directly with the tunnel as its entry.
+func (t *Tunnel) WebTransportObserver() func(string) {
+	t.RLock()
+	defer t.RUnlock()
+	if t.webObservation == nil {
+		return nil
+	}
+	return t.webObservation.Record
 }
 
 // Target types of a tunnel: what it forwards to its target.
