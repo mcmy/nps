@@ -289,15 +289,25 @@ func (l *ClientLinkLease) grant(r coreapi.LinkResolve) (*coreapi.LinkGrant, erro
 			return func() { unwatch(); release() }, nil
 		},
 		Limiters: func() (coreapi.Limiter, coreapi.Limiter) {
+			group := t.ControlGroup()
 			b.ControlGroup() // Initialize B's client budget if needed.
+			a.RLock()
+			sourceRate := a.Rate
+			a.RUnlock()
 			b.RLock()
 			targetRate := b.Rate
 			b.RUnlock()
-			read, write, targetTraffic := rate.PeerRelayLimits(t.ControlGroup(), targetRate, t.ClientLinkRate())
+			read, write, targetTraffic := rate.PeerRelayRates(sourceRate, targetRate, t.ClientLinkRate(), t.RateLimiter())
 			up := newPipeLimiter(write, flows[:2], b.Flow, true)
 			down := newPipeLimiter(read, flows[:2], b.Flow, false)
-			up.counters = append(up.counters, targetTraffic)
-			down.counters = append(down.counters, targetTraffic)
+			for g := group; g != nil; g = g.Parent() {
+				up.counters = append(up.counters, g.Traffic())
+				down.counters = append(down.counters, g.Traffic())
+			}
+			if targetTraffic != nil {
+				up.counters = append(up.counters, targetTraffic)
+				down.counters = append(down.counters, targetTraffic)
+			}
 			return up, down
 		},
 		AddDirect: func(in, out uint64) { t.Flow.AddDirect(clampInt64(in), clampInt64(out)) },

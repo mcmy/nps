@@ -85,3 +85,27 @@ func PeerRelayLimits(source *byterate.Group, target, shared *Rate) (read, write 
 	return byterate.NewHierarchy(source.Reads(), targetLimit, taskLimit),
 		byterate.NewHierarchy(source.Writes(), targetLimit, taskLimit), targetTraffic
 }
+
+// PeerRelayRates returns the byte ceilings of a managed PIPE as one flat
+// hierarchy. Reserve against the underlying live rates together so that debt
+// at one endpoint does not delay entry into the next endpoint's queue.
+// The caller accounts for each group's traffic when settling the splice.
+func PeerRelayRates(source, target, shared *Rate, entry *Directional) (read, write byterate.Limiter, targetTraffic *byterate.Counter) {
+	common := []byterate.Limiter{&globalRate}
+	if source != nil {
+		common = append(common, &source.l)
+	}
+	if target != nil && target != source {
+		common = append(common, &target.l)
+		targetTraffic = target.peerCounter()
+	}
+	if shared != nil {
+		common = append(common, &shared.l)
+	}
+	if entry == nil {
+		limit := byterate.NewHierarchy(common...)
+		return limit, limit, targetTraffic
+	}
+	return byterate.NewHierarchy(append(common, &entry.download)...),
+		byterate.NewHierarchy(append(common, &entry.upload)...), targetTraffic
+}

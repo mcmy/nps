@@ -53,6 +53,7 @@ type udpConn struct {
 	wake            chan struct{} // the stream became readable: the token of the fired call
 	lc              *linkConn
 	producer        *rate.PacketAdmission
+	backlog         *relayBacklog
 	releaseProducer func()
 	zc              *zmux.Conn
 	cancel          context.CancelFunc
@@ -406,7 +407,15 @@ func (c *udpConn) sendFrame(frame []byte) error {
 		body = b[udpHeadroom:]
 	}
 	if c.datagrams && len(body) <= c.lc.MaxDatagramPayload(0) {
-		if err := c.lc.SendDatagram(0, body); err == nil {
+		if c.backlog != nil && c.backlog.limited.Load() {
+			// Expire complete datagrams before they become encrypted PIPE
+			// records. A queue drop must not re-enter as reliable bytes.
+			options := zmux.DatagramSendOptions{Deadline: zmux.Set(zmux.DatagramAfter(200 * time.Millisecond))}
+			err := c.lc.SendDatagramWith(0, body, options)
+			if _, dropped := errors.AsType[zmux.DatagramDroppedError](err); err == nil || dropped {
+				return nil
+			}
+		} else if err := c.lc.SendDatagram(0, body); err == nil {
 			return nil
 		}
 	}

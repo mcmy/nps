@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -177,6 +178,121 @@ func TestManagedClientLink(t *testing.T) {
 					t.Fatalf("cleared cap did not resume the existing relay: %v", err)
 				}
 			})
+		}
+	})
+
+	t.Run("sparse relay shares busy client rates and recovers", func(t *testing.T) {
+		const sourceKiB, targetKiB, taskKiB = 384, 576, 384
+		original := next.Clone()
+		slow := next.Clone()
+		slow.SetClientLinkRate(taskKiB)
+		if err := s.ReplaceTunnel(next, slow, func() error { return db.UpdateTask(slow) }); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			a.Rate.ResetLimit(0)
+			b.Rate.ResetLimit(0)
+			if err := s.ReplaceTunnel(next, original, func() error { return db.UpdateTask(original) }); err != nil {
+				t.Error(err)
+			}
+		})
+		a.Rate.ResetLimit(sourceKiB << 10)
+		b.Rate.ResetLimit(targetKiB << 10)
+		if err := db.PersistClients(); err != nil {
+			t.Fatal(err)
+		}
+		udp := managedRoundTrip(t, "udp", addr)
+		defer udp.Close()
+
+		var busy []net.Conn
+		var forwarders sync.WaitGroup
+		defer forwarders.Wait()
+		defer func() {
+			for _, c := range busy {
+				_ = c.Close()
+			}
+		}()
+		var tasks []*model.Tunnel
+		for _, client := range []*model.Client{a, b} {
+			task := &model.Tunnel{Id: db.NextTunnelID(), Mode: "tcp", Client: client, ServerIp: "127.0.0.1",
+				Port: freePort(t), Status: true, Target: &model.Target{TargetStr: net.JoinHostPort("127.0.0.1", strconv.Itoa(echoPort))}}
+			if err := db.NewTask(task); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AddTunnel(task); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.DeleteTunnel(task.Id) })
+			tasks = append(tasks, task)
+		}
+		for _, task := range tasks {
+			endpoint := net.JoinHostPort("127.0.0.1", strconv.Itoa(task.Port))
+			c := managedRoundTrip(t, "tcp", endpoint)
+			busy = append(busy, c)
+			_ = c.SetDeadline(time.Time{})
+			forwarders.Go(func() { _, _ = io.Copy(io.Discard, c) })
+			forwarders.Go(func() {
+				payload := make([]byte, 16<<10)
+				for {
+					if _, err := c.Write(payload); err != nil {
+						return
+					}
+				}
+			})
+		}
+
+		var seen [6]int
+		probeEvery := 25 * time.Millisecond
+		var lastRTT time.Duration
+		globalBeforeIn, globalBeforeOut := rate.GlobalTraffic()
+		start := time.Now()
+		for time.Since(start) < time.Duration(len(seen))*time.Second {
+			sent := time.Now()
+			out := []byte(strconv.FormatInt(sent.UnixNano(), 10))
+			_ = udp.SetDeadline(sent.Add(probeEvery))
+			if _, err := udp.Write(out); err != nil {
+				t.Fatal(err)
+			}
+			var buf [64]byte
+			for {
+				n, err := udp.Read(buf[:])
+				if errors.Is(err, os.ErrDeadlineExceeded) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				stamp, err := strconv.ParseInt(string(buf[:n]), 10, 64)
+				if err != nil {
+					t.Fatalf("invalid probe reply %q: %v", buf[:n], err)
+				}
+				if window := int(time.Since(start) / time.Second); window < len(seen) {
+					seen[window]++
+					lastRTT = time.Since(time.Unix(0, stamp))
+				}
+			}
+		}
+		// The two-second initial burst can fill opposite directions at
+		// different times. Require recurring service after it has cleared.
+		for i := 2; i < len(seen); i += 2 {
+			if seen[i]+seen[i+1] == 0 {
+				t.Errorf("sparse UDP made no progress at seconds %d–%d under load: %v", i, i+2, seen)
+			}
+		}
+		globalAfterIn, globalAfterOut := rate.GlobalTraffic()
+		t.Logf("UDP replies per second %v, last RTT %s, global bytes while busy %d", seen, lastRTT,
+			globalAfterIn-globalBeforeIn+globalAfterOut-globalBeforeOut)
+		stopped := time.Now()
+		for _, c := range busy {
+			_ = c.Close()
+		}
+		forwarders.Wait()
+		for _, protocol := range []string{"tcp", "udp"} {
+			c := managedRoundTrip(t, protocol, addr)
+			_ = c.Close()
+		}
+		if recovery := time.Since(stopped); recovery > 3*time.Second {
+			t.Errorf("two sparse probes took %s after competition stopped", recovery)
 		}
 	})
 

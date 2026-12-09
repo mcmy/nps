@@ -134,7 +134,7 @@ func (s *clientSession) serveLink(ctx context.Context, lc *linkConn, o *wire.Str
 	}
 	budgets, release := s.producer(ctx, o.IngressScope, 1, false)
 	defer release()
-	serveExitLink(ctx, exit, s.zc, s.d.limits, lc, o, budgets)
+	serveExitLink(ctx, exit, s.zc, s.d.limits, lc, o, budgets, nil)
 }
 
 // observedExit tells the session's health checks how the dials of its links
@@ -151,7 +151,7 @@ func (e observedExit) Dial(ctx context.Context, network, target string) (net.Con
 }
 
 // serveExitLink is the exit's work on one stream of zc, outer or nested.
-func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits CompressLimits, lc *linkConn, o *wire.StreamOpen, producer relayProducer) {
+func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits CompressLimits, lc *linkConn, o *wire.StreamOpen, producer relayProducer, backlog *relayBacklog) {
 	network := coreapi.NetworkTCP
 	if o.Op == wire.OpUDP {
 		network = coreapi.NetworkUDP
@@ -198,6 +198,9 @@ func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits
 	var end = c
 	if o.Op == wire.OpUDP {
 		producer.packets(c)
+		if udp, ok := c.(*udpConn); ok {
+			udp.backlog = backlog
+		}
 		end = netx.NewFramedConn(c, netx.WithFramedDatagrams())
 	} else {
 		end = producer.stream(c, true)

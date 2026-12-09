@@ -18,6 +18,9 @@ type ProducerBudget struct {
 	packets packetGate
 }
 
+// Limit returns the live producer ceiling in bytes per second.
+func (b *ProducerBudget) Limit() int64 { return b.rate.Limit() }
+
 func (b *ProducerBudget) SetLimit(bps int64) {
 	if old := b.rate.Limit(); old != bps {
 		b.rate.SetFair(true)
@@ -96,7 +99,13 @@ func (r *producerReader) CloseWrite() error {
 
 // ProducerWriter paces the outgoing records of one relay PIPE.
 func ProducerWriter(w io.WriteCloser, budgets ...*ProducerBudget) io.WriteCloser {
-	return byterate.NewWriter(w, byterate.WithLimiter(producerLimit(budgets)))
+	var limits [3]byterate.Limiter
+	for i, b := range budgets {
+		if b != nil {
+			limits[i] = &b.rate
+		}
+	}
+	return byterate.NewWriter(w, byterate.WithLimiter(byterate.NewHierarchy(limits[:]...)))
 }
 
 func producerLimit(budgets []*ProducerBudget) byterate.Limiter {
