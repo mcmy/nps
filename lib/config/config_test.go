@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+func TestLegacyRateLimitMapsToMissingDirections(t *testing.T) {
+	cfg, err := Parse("[common]\nserver_addr=127.0.0.1:1234\nrate_limit=77\n" +
+		"[tcp]\nmode=tcp\nupload_limit=0\nrate_limit=23\n" +
+		"[domain]\nhost=example.test\nrate_limit=55\ndownload_limit=12\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CommonConfig.Client.RateLimit != 77 ||
+		cfg.Tasks[0].UploadLimit != 0 || cfg.Tasks[0].DownloadLimit != 23 ||
+		cfg.Hosts[0].UploadLimit != 55 || cfg.Hosts[0].DownloadLimit != 12 {
+		t.Fatal("legacy symmetric rates did not preserve directional overrides and the client rate")
+	}
+}
+
 func TestGetAllTitle_DuplicateRejected(t *testing.T) {
 	_, err := getAllTitle("[common]\na=1\n[common]\nb=2\n")
 	if err == nil {

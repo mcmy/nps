@@ -25,7 +25,8 @@ var log = slogx.Module("conn")
 // GetConn returns LinkConn of conn limited and counted by rt and entry, as
 // rate.NewRateConn does.
 func GetConn(conn net.Conn, cpt, snappy bool, rt *rate.Rate, cert *tls.Certificate, isLocal bool, entry ...*rate.Directional) io.ReadWriteCloser {
-	return rate.NewRateConn(LinkConn(conn, cpt, snappy, cert, isLocal), rt, entry...)
+	backend := rate.TCPIngress(conn, rt, false, entry...)
+	return rate.NewRateConn(LinkConn(backend, cpt, snappy, cert, isLocal), rt, entry...)
 }
 
 // LinkConn wraps conn, a link to an npc, with its encryption or compression;
@@ -125,11 +126,24 @@ func udp5Dialer(allow UDP5Policy) *safedial.Dialer {
 func CopyWaitGroup(conn1, conn2 net.Conn, crypt bool, snappy bool, rt *rate.Rate,
 	flows []Flow, cert *tls.Certificate, proxyProtocol int, rb []byte, task Entry, isLocal, isFramed bool) (out, in int64) {
 	var limit *rate.Directional
-	if cert != nil && task != nil {
-		// Client-side relay wrappers stay out of server-side metering.
+	if task != nil {
 		limit = task.RateLimiter()
 	}
-	connHandle := GetConn(conn1, crypt, snappy, rt, cert, isLocal, limit)
+	backend := GetConn(conn1, crypt, snappy, rt, cert, isLocal, limit)
+	conn2 = rate.TCPIngress(conn2, rt, true, limit)
+	return copyLink(conn1, conn2, backend, flows, proxyProtocol, rb, task, isFramed)
+}
+
+// CopyUnmetered relays a link on the NPC side. A through-NPS path is metered
+// at NPS, and a direct link never passes through a bandwidth limiter.
+func CopyUnmetered(conn1, conn2 net.Conn, crypt, snappy bool, flows []Flow,
+	cert *tls.Certificate, proxyProtocol int, rb []byte, task Entry, isLocal, isFramed bool) (out, in int64) {
+	backend := LinkConn(conn1, crypt, snappy, cert, isLocal)
+	return copyLink(conn1, conn2, backend, flows, proxyProtocol, rb, task, isFramed)
+}
+
+func copyLink(conn1, conn2 net.Conn, connHandle io.ReadWriteCloser, flows []Flow,
+	proxyProtocol int, rb []byte, task Entry, isFramed bool) (out, in int64) {
 	if isFramed {
 		// connHandle only wraps conn1, which every path below closes.
 		//noinspection GoResourceLeak

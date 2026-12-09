@@ -275,7 +275,12 @@ func (s *BaseServer) pipeClientConn(target net.Conn, c *conn.Conn, link *conn.Li
 		}
 	}
 	start := time.Now()
-	out, in := conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
+	var out, in int64
+	if s.Bridge.IsServer() {
+		out, in = conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
+	} else {
+		out, in = conn.CopyUnmetered(target, c.Conn, link.Crypt, link.Compress, flows, s.Bridge.LinkCert(), proxyProtocol, rb, entry, isLocal, isFramed)
+	}
 	connClosed(task, c.RemoteAddr(), link.Host, in, out, start)
 }
 

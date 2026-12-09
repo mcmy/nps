@@ -20,7 +20,16 @@ var errTunnelPort = errors.New("the port open error")
 
 func (s *Server) checkTunnelPort(t *model.Tunnel) error {
 	mode := t.View().Mode
-	if mode != "secret" && mode != "httpHostServer" && !s.ports.Allows(t.Port) {
+	mappings, err := t.PortMappings()
+	if err != nil {
+		return err
+	}
+	for _, mapping := range mappings {
+		if !s.ports.Allows(mapping.Port) {
+			return errTunnelPort
+		}
+	}
+	if len(mappings) == 0 && mode != "secret" && mode != "httpHostServer" && !s.ports.Allows(t.Port) {
 		return errTunnelPort
 	}
 	return nil
@@ -48,6 +57,9 @@ func (s *Server) ReplaceTunnel(previous, proposed *model.Tunnel, commit func() e
 	if err = s.checkTunnelPort(proposed); err != nil {
 		return rejectedTunnelBind(proposed, err)
 	}
+	if s.TunnelRunning(previous.Id) && previous.IsRateOnlyEdit(proposed) {
+		return commit()
+	}
 
 	svr, err := s.prepareTunnelListener(proposed)
 	if err == nil {
@@ -59,14 +71,29 @@ func (s *Server) ReplaceTunnel(previous, proposed *model.Tunnel, commit func() e
 		return rejectedTunnelBind(proposed, err)
 	}
 	tcp, udp := bound.ListenAddrs()
-	if !listenerConflict(tcp, udp, err) {
+	conflict := listenerConflict(tcp, udp, err)
+	if addresses, ok := bound.(interface{ AllListenAddrs() []net.Addr }); ok && !conflict {
+		for _, addr := range addresses.AllListenAddrs() {
+			var overlaps bool
+			if strings.HasPrefix(addr.Network(), "udp") {
+				overlaps = listenerConflict(nil, addr, err)
+			} else {
+				overlaps = listenerConflict(addr, nil, err)
+			}
+			if overlaps {
+				conflict = true
+				break
+			}
+		}
+	}
+	if !conflict {
 		return rejectedTunnelBind(proposed, err)
 	}
 
 	// Check that the new address and listener options work while the old
 	// sockets are still open. The real port is checked again during binding.
 	probe := proposed.Clone()
-	probe.Port = 0
+	probe.Port, probe.Ports = 0, ""
 	if test, err := s.prepareTunnelListener(probe); err != nil {
 		return rejectedTunnelBind(proposed, err)
 	} else {

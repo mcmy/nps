@@ -45,3 +45,34 @@ func NewVisitorPacketConn(pc net.PacketConn, r *Rate, entry ...*Directional) *by
 	group := connectionGroup(r, entry)
 	return byterate.NewPacketConn(pc, byterate.WithLimiters(group.Writes(), group.Reads()), byterate.WithDrop())
 }
+
+// NewPeerRelayConn applies the global ceiling, both clients’ combined ceilings,
+// and the task’s combined ceiling to a target-facing relay payload connection.
+// The task must share one Rate across all its streams and datagrams. Use
+// ResetLimit on that same Rate when its configured limit changes.
+//
+// The global meter counts each byte once. A write is an upload for the source
+// client and a download for the target client. Packet clients must call this
+// after removing transport framing. This wrapper owns no forwarding slot or
+// flow quota, and should only be used for traffic relayed by the server.
+func NewPeerRelayConn(conn net.Conn, source, target, shared *Rate, datagram bool) *byterate.Conn {
+	g := source.Group()
+	var taskLimit, targetLimit byterate.Limiter
+	if shared != nil {
+		taskLimit = shared.relayLimits()
+	}
+	if target != nil && target != source {
+		targetLimit = target.relayLimits()
+	}
+	opts := []byterate.Option{byterate.WithLimiters(
+		byterate.NewHierarchy(g.Reads(), targetLimit, taskLimit),
+		byterate.NewHierarchy(g.Writes(), targetLimit, taskLimit),
+	)}
+	if targetLimit != nil {
+		opts = append(opts, byterate.WithCounter(target.peerCounter()))
+	}
+	if datagram {
+		opts = append(opts, byterate.WithDatagram())
+	}
+	return byterate.NewConn(conn, opts...)
+}

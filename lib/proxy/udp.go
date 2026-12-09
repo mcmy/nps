@@ -63,8 +63,8 @@ func (s *UdpModeServer) Bind() error {
 			return nil
 		}
 		pc := s.socket
-		if s.Task.View().Mode != model.ModeClientLink {
-			pc = rate.NewVisitorPacketConn(pc, s.Task.Client.Rate, s.Task.RateLimiter())
+		if s.Bridge.IsServer() && s.Task.View().Mode != model.ModeClientLink {
+			pc = rate.NewVisitorIngress(pc, s.Task.Client.Rate, s.Task.RateLimiter())
 		}
 		s.listener = udpflow.NewPacketListener(pc,
 			udpflow.WithPacketAcceptFilter(func(peer net.Addr, _ []byte) bool {
@@ -144,16 +144,25 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 	// every datagram with ProxyProtocolEach. It is built once.
 	var visitorSide io.ReadWriteCloser = visitor
 	var hc *headerConn
+	var uploadPayload func(int64) int64
 	if hdr := conn.ProxyProtocolHeader(route.Target.ProxyProtocol, addr, &net.UDPAddr{Port: s.Task.Port}); hdr != nil {
 		if header, err := hdr.AppendBinary(nil); err != nil {
 			log.Warn("proxy protocol header not built", "src_ip", srcIP(addr), "err", err)
 		} else {
 			hc = &headerConn{Conn: visitor, header: header, each: route.Target.ProxyProtocolEach}
 			visitorSide = hc
+			uploadPayload = func(written int64) int64 {
+				return max(0, written-int64(hc.prefixSize))
+			}
 		}
 	}
 	// The relay ends with either side and closes both.
-	in, out, err = netx.Relay(context.Background(), visitorSide, tunnel)
+	var options []netx.RelayOption
+	if s.Bridge.IsServer() && s.Task.View().Mode != model.ModeClientLink {
+		up, down := rate.DatagramFlows(s.Task.Client.Rate, s.Task.RateLimiter(), uploadPayload)
+		options = append(options, netx.WithRelayFlows(up, down))
+	}
+	in, out, err = netx.Relay(context.Background(), visitorSide, tunnel, options...)
 	if hc != nil {
 		in = hc.payload // the datagrams without their headers
 	}
@@ -167,13 +176,15 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 // first only unless each is set.
 type headerConn struct {
 	net.Conn
-	header  []byte
-	payload int64 // the bytes read without the headers
-	each    bool
+	header     []byte
+	payload    int64 // the bytes read without the headers
+	prefixSize int   // bytes prepended to the most recently read datagram
+	each       bool
 }
 
 func (c *headerConn) Read(p []byte) (int, error) {
 	h := len(c.header)
+	c.prefixSize = h
 	if h == 0 {
 		n, err := c.Conn.Read(p)
 		c.payload += int64(n)

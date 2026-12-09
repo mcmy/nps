@@ -5,6 +5,7 @@ package rate
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 
 	"github.com/djylb/byterate"
 )
@@ -21,6 +22,10 @@ type Rate struct {
 	traffic   byterate.Counter
 	l         byterate.Rate
 	groupOnce sync.Once
+	limitMu   sync.Mutex
+	peer      atomic.Pointer[byterate.Counter]
+	relay     *byterate.Switch // rate-only view, under limitMu
+	packets   packetGate
 }
 
 type rateJSON struct {
@@ -31,14 +36,21 @@ type rateJSON struct {
 // NewRate returns a running Rate limited to limitBps bytes per second.
 func NewRate(limitBps int64) *Rate {
 	r := new(Rate)
+	r.l.SetFair(true)
 	r.l.SetLimit(limitBps)
+	r.packets.reset(limitBps)
 	return r
 }
 
 // Start undoes Stop, starting over with a full burst.
 func (r *Rate) Start() {
 	if r != nil {
+		r.limitMu.Lock()
 		r.l.Enable()
+		if r.packets.current.Load() == nil {
+			r.packets.reset(r.l.Limit())
+		}
+		r.limitMu.Unlock()
 	}
 }
 
@@ -46,7 +58,10 @@ func (r *Rate) Start() {
 // waiting connections.
 func (r *Rate) Stop() {
 	if r != nil {
+		r.limitMu.Lock()
 		r.l.Disable()
+		r.packets.reset(0)
+		r.limitMu.Unlock()
 	}
 }
 
@@ -54,7 +69,19 @@ func (r *Rate) Stop() {
 // full burst.
 func (r *Rate) ResetLimit(limitBps int64) {
 	if r != nil {
+		g := r.Group()
+		r.limitMu.Lock()
+		wasLimited := r.l.Limit() > 0
 		r.l.Reset(limitBps)
+		r.packets.reset(limitBps)
+		if wasLimited != (limitBps > 0) {
+			l := activeLimiter(&r.l)
+			g.SetLimiters(l, l)
+			if r.relay != nil {
+				r.relay.Set(l)
+			}
+		}
+		r.limitMu.Unlock()
 	}
 }
 
@@ -72,6 +99,10 @@ func (r *Rate) Now() int64 {
 		return 0
 	}
 	read, written := r.traffic.Throughput()
+	if peer := r.peer.Load(); peer != nil {
+		otherRead, otherWritten := peer.Throughput()
+		read, written = read+otherRead, written+otherWritten
+	}
 	return read + written
 }
 
@@ -89,6 +120,10 @@ func (r *Rate) CurrentRates() (int64, int64) {
 		return 0, 0
 	}
 	download, upload := r.Group().Traffic().Throughput()
+	if peer := r.peer.Load(); peer != nil {
+		otherUpload, otherDownload := peer.Throughput()
+		upload, download = upload+otherUpload, download+otherDownload
+	}
 	return upload, download
 }
 
@@ -98,10 +133,46 @@ func (r *Rate) Group() *byterate.Group {
 		return RootGroup()
 	}
 	r.groupOnce.Do(func() {
+		r.l.SetFair(true)
 		_ = r.group.SetParent(RootGroup())
-		r.group.SetLimiters(&r.l, &r.l)
+		l := activeLimiter(&r.l)
+		r.group.SetLimiters(l, l)
 		_ = r.group.SetTraffic(&r.traffic) // r's own Counter: no overlap
 		r.traffic.SampleEverySecond()
 	})
 	return &r.group
+}
+
+// peerCounter accounts for the target side of client-to-client relay streams.
+// Their reads are uploads from this client, the reverse of its usual relays.
+func (r *Rate) peerCounter() *byterate.Counter {
+	if c := r.peer.Load(); c != nil {
+		return c
+	}
+	c := new(byterate.Counter)
+	c.SampleEverySecond()
+	if r.peer.CompareAndSwap(nil, c) {
+		return c
+	}
+	return r.peer.Load()
+}
+
+// relayLimits publishes the same bucket without its normal accounting or
+// global parent. Both legs of a peer relay already share one global charge.
+func (r *Rate) relayLimits() byterate.Limiter {
+	r.limitMu.Lock()
+	defer r.limitMu.Unlock()
+	if r.relay == nil {
+		r.relay = byterate.NewSwitch(activeLimiter(&r.l))
+	}
+	return r.relay
+}
+
+// An inactive level has no rate work; its Group still counts bytes and can
+// publish the same bucket to established connections when activated.
+func activeLimiter(r *byterate.Rate) byterate.Limiter {
+	if r.Limit() > 0 {
+		return r
+	}
+	return nil
 }

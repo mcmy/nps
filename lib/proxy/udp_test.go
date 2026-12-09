@@ -11,6 +11,64 @@ import (
 	"github.com/djylb/netx/proxyproto"
 )
 
+func TestUDPListenerAppliesLiveIngressRate(t *testing.T) {
+	backend, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	task := newTestSocks5Task(0, "udp")
+	task.Client.Id, task.Target.TargetStr = -1, backend.LocalAddr().String()
+	server := NewUdpModeServer(benchmarkLink{}, task, true)
+	if err := server.Bind(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Start() }()
+	defer func() {
+		_ = server.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	_, address := server.ListenAddrs()
+	client, err := net.Dial("udp", address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	payload := bytes.Repeat([]byte{0xfa}, 4096)
+	buf := make([]byte, 8192)
+	send := func() {
+		t.Helper()
+		if _, err := client.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() {
+		t.Helper()
+		_ = backend.SetReadDeadline(time.Now().Add(time.Second))
+		n, _, err := backend.ReadFromUDP(buf)
+		if err != nil || !bytes.Equal(buf[:n], payload) {
+			t.Fatalf("backend received %d bytes, %v", n, err)
+		}
+	}
+	send()
+	check()
+	task.SetRateLimits(1, 0)
+	send()
+	check() // The first whole packet consumes the burst and leaves debt.
+	send()
+	_ = backend.SetReadDeadline(time.Now().Add(40 * time.Millisecond))
+	if n, _, err := backend.ReadFromUDP(buf); n != 0 || !netx.IsTimeout(err) {
+		t.Fatalf("over-budget packet reached backend: %d bytes, %v", n, err)
+	}
+	task.ClearUploadLimit()
+	send()
+	check()
+}
+
 // TestUdpModeServerRelaysLargeDatagrams sends datagrams larger than a typical
 // MTU, between small ones, both ways through a UDP tunnel and checks that
 // each arrives whole.

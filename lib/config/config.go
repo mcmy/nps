@@ -189,14 +189,14 @@ func buildConfig(content string, sections []section) (*Config, error) {
 		case name == "common":
 			c.CommonConfig = dealCommon(sec.body)
 		case keys["host"]:
-			h, err := dealHost(sec.body)
+			h, err := dealHost(legacyEntryRates(sec.body, keys))
 			if err != nil {
 				return nil, fmt.Errorf("[%s]: %w", sec.name, err)
 			}
 			h.Remark = sec.name
 			c.Hosts = append(c.Hosts, h)
 		default:
-			t, err := dealTunnel(sec.body)
+			t, err := dealTunnel(legacyEntryRates(sec.body, keys))
 			if err != nil {
 				return nil, fmt.Errorf("[%s]: %w", sec.name, err)
 			}

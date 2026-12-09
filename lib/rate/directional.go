@@ -9,21 +9,31 @@ import (
 // Directional shares independent visitor-to-backend and backend-to-visitor
 // buckets across all connections belonging to one tunnel or domain entry.
 type Directional struct {
-	group     byterate.Group
-	upload    byterate.Rate
-	download  byterate.Rate
-	groupOnce sync.Once
-	parentMu  sync.Mutex
-	pinned    bool
+	group         byterate.Group
+	upload        byterate.Rate
+	download      byterate.Rate
+	groupOnce     sync.Once
+	parentMu      sync.Mutex
+	limitMu       sync.Mutex
+	pinned        bool
+	uploadPackets packetGate
 }
 
 // SetLimits updates both byte-per-second limits without replacing the buckets.
 func (d *Directional) SetLimits(upload, download int64) {
+	g := d.Group(nil)
+	d.limitMu.Lock()
+	defer d.limitMu.Unlock()
+	wasUpload, wasDownload := d.upload.Limit() > 0, d.download.Limit() > 0
 	if d.upload.Limit() != max(upload, 0) {
-		d.upload.Reset(max(upload, 0))
+		d.upload.Reset(upload)
+		d.uploadPackets.reset(upload)
 	}
 	if d.download.Limit() != max(download, 0) {
-		d.download.Reset(max(download, 0))
+		d.download.Reset(download)
+	}
+	if wasUpload != (upload > 0) || wasDownload != (download > 0) {
+		g.SetLimiters(activeLimiter(&d.download), activeLimiter(&d.upload))
 	}
 }
 
@@ -36,7 +46,9 @@ func (d *Directional) Throughput() (int64, int64) {
 // Group is the tunnel/domain level. A nil parent keeps its current ancestry.
 func (d *Directional) Group(parent *byterate.Group) *byterate.Group {
 	d.groupOnce.Do(func() {
-		d.group.SetLimiters(&d.download, &d.upload)
+		d.upload.SetFair(true)
+		d.download.SetFair(true)
+		d.group.SetLimiters(activeLimiter(&d.download), activeLimiter(&d.upload))
 		d.group.Traffic().SampleEverySecond()
 	})
 	if parent != nil && parent != &d.group {

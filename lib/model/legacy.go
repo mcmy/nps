@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"strconv"
 
 	"github.com/djylb/nps/lib/netaddr"
@@ -56,4 +57,52 @@ func ConvertFileTunnel(t *Tunnel) ([]*Tunnel, bool) {
 	t.Target = &Target{TargetStr: target}
 	t.TargetType = TargetTCP // a file service is tcp
 	return companions, true
+}
+
+// legacyEntryRates accepts a stored symmetric limit on a tunnel or host.
+// Directional fields take precedence even when explicitly set to zero.
+type legacyEntryRates struct {
+	RateLimit     *int
+	UploadLimit   *int
+	DownloadLimit *int
+}
+
+func (r legacyEntryRates) apply(to *RateLimits) {
+	up, down := to.UploadLimit, to.DownloadLimit
+	if r.RateLimit != nil {
+		up, down = *r.RateLimit, *r.RateLimit
+	}
+	if r.UploadLimit != nil {
+		up = *r.UploadLimit
+	}
+	if r.DownloadLimit != nil {
+		down = *r.DownloadLimit
+	}
+	to.SetRateLimits(up, down)
+}
+
+func (t *Tunnel) UnmarshalJSON(data []byte) error {
+	type tunnel Tunnel
+	v := struct {
+		*tunnel
+		legacyEntryRates
+	}{tunnel: (*tunnel)(t)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	v.legacyEntryRates.apply(&t.RateLimits)
+	return nil
+}
+
+func (h *Host) UnmarshalJSON(data []byte) error {
+	type host Host
+	v := struct {
+		*host
+		legacyEntryRates
+	}{host: (*host)(h)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	v.legacyEntryRates.apply(&h.RateLimits)
+	return nil
 }

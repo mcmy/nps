@@ -247,7 +247,14 @@ func (s *DbUtils) UpdateTaskWithTrafficReset(t *model.Tunnel, reset bool) error 
 	}
 	if old, ok := s.JsonDb.Tasks.Load(t.Id); ok {
 		if previous, ok := old.(*model.Tunnel); ok && previous != nil && previous != t {
-			t.AdoptRuntime(previous)
+			if previous.IsRateOnlyEdit(t) {
+				// The bound service and its observation still own this task.
+				previous.SetRateLimits(t.UploadLimit, t.DownloadLimit)
+				t.AdoptRuntime(previous)
+				t = previous
+			} else {
+				t.AdoptRuntime(previous)
+			}
 		}
 	}
 	normalizeTask(t)
