@@ -308,9 +308,9 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
           </select></label>}
           {groups.get(name)?.map(renderField)}
         </div>
-      {name === '请求处理' && <section className="editor-group">
-        <label className="field">{t('预览路径')}<textarea value={samples} onChange={event => setSamples(event.target.value)} rows={2} placeholder={t('留空使用示例，每行可输入一个路径')} /></label>
-        <div className="page-actions">
+      {name === '请求处理' && <section className="route-preview-section">
+        <div className="route-preview-input">
+          <label className="field">{t('预览路径')}<textarea value={samples} onChange={event => setSamples(event.target.value)} rows={2} placeholder={t('留空使用示例，每行可输入一个路径')} /></label>
           <button type="button" className="btn" disabled={busy} onClick={() => void refreshPreview()}>{t('预览路由')}</button>
         </div>
         {preview && <RoutePreview preview={preview} />}

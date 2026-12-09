@@ -99,7 +99,7 @@ export default function RouteFields({ location, rewrite, preview, change }: {
     }}>{allowedRewrite.map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select></label>
     {rewriteMode === 'raw' ? <>
       <label className="field">{t('改写模板')}<input ref={template} name="path_rewrite" value={rewrite} onChange={event => change('path_rewrite', event.target.value)} /></label>
-      <div className="row-actions full">{variables.map(([token, value]) => <button className="btn" type="button" key={token} onClick={() => {
+      <div className="row-actions form-span route-variables">{variables.map(([token, value]) => <button className="btn" type="button" key={token} onClick={() => {
         const input = template.current;
         const start = input?.selectionStart ?? rewrite.length;
         const end = input?.selectionEnd ?? rewrite.length;
@@ -120,11 +120,11 @@ export function RoutePreview({ preview }: { preview: AnyRecord }) {
     {preview.duplicate && <p role="alert">{t('已有相同规则')}</p>}
     {!!preview.place && <p>{t('生效顺序')} {preview.place} / {preview.total}</p>}
     {preview.groups?.length > 0 && <p>{t('捕获组')} {preview.groups.map((name: string, index: number) => '$' + (index + 1) + (name ? ' · ' + name : '')).join(', ')}</p>}
-    {preview.samples?.length > 0 && <div className="table-wrap"><table>
+    {preview.samples?.length > 0 && <div className="table-wrap route-entry-table" role="region" aria-label={t('预览路由')} tabIndex={0}><table>
       <thead><tr><th>{t('预览路径')}</th><th>{t('命中条目')}</th><th>{t('本规则捕获组')}</th><th>{t('本规则改写路径')}</th></tr></thead>
       <tbody>{preview.samples.map((sample: AnyRecord) => <tr key={sample.path}>
-        <td>{sample.path}</td><td>{sample.won ? t('本规则') : sample.winner ? [sample.winner.pattern, sample.winner.location, sample.winner.id && '#' + sample.winner.id].filter(Boolean).join(' · ') : t('无匹配')}</td>
-        <td>{sample.captures?.map((value: string, index: number) => `$${index + 1} = ${value}`).join(' · ') || '—'}</td><td>{sample.own_rewritten || sample.rewritten || '—'}</td>
+        <td className="mono">{sample.path}</td><td>{sample.won ? t('本规则') : sample.winner ? [sample.winner.pattern, sample.winner.location, sample.winner.id && '#' + sample.winner.id].filter(Boolean).join(' · ') : t('无匹配')}</td>
+        <td className="mono">{sample.captures?.map((value: string, index: number) => `$${index + 1} = ${value}`).join(' · ') || '—'}</td><td className="mono">{sample.own_rewritten || sample.rewritten || '—'}</td>
       </tr>)}</tbody>
     </table></div>}
     {[['inherited_hosts', '继承到子域名'], ['overriding_hosts', '覆盖的条目'], ['excluded_hosts', '排除的条目']].map(([key, label]) =>
@@ -136,7 +136,7 @@ export function RoutePreview({ preview }: { preview: AnyRecord }) {
 export function RouteWarnings({ entries }: { entries?: AnyRecord[] }) {
   const { t } = useI18n();
   if (!entries?.length) return null;
-  return <details open><summary>{t('路由警告')}</summary><ul>
+  return <details className="route-disclosure" open><summary>{t('路由警告')}</summary><ul>
     {entries.map((warning, index) => <li key={index}>
       {t(warnings[warning.reason] || warning.reason)}
       {warning.loses !== undefined && <> · {t(warning.loses ? '本规则让位' : '另一条规则让位')}</>}

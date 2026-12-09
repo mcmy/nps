@@ -1,8 +1,10 @@
-import { AlertTriangle, RefreshCw, Server, Wifi } from 'lucide-react';
+import { AlertTriangle, Server, Wifi } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionRequest, pageData } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
+import { ConfirmDialog } from './Overlay';
+import RefreshControls from './RefreshControls';
 import { formatBytes } from './ResourcePage';
 
 const POLL_INTERVAL_MS = 3000;
@@ -12,6 +14,7 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
   const [data, setData] = useState<AnyRecord | null>(null);
   const [live, setLive] = useState(true);
   const [operating, setOperating] = useState(false);
+  const [confirm, setConfirm] = useState<{ action: string; label: string }>();
   const [restartVersion, setRestartVersion] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<AnyRecord>({});
   const [loading, setLoading] = useState(true);
@@ -110,8 +113,9 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
   ].filter(([, value]) => Number(value || 0) > 0) as Array<[string, number]>;
   const modeTotal = modes.reduce((total, [, value]) => total + Number(value || 0), 0);
 
-  async function operate(action: string, label: string) {
-    if (operating || restartVersion !== null || !window.confirm(t(label))) return;
+  async function operate() {
+    if (!confirm || operating || restartVersion !== null) return;
+    const { action } = confirm;
     setOperating(true);
     try {
       const result = await actionRequest(actions, 'system', action);
@@ -120,15 +124,19 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
         setRestartVersion(String(runtime.version || discovery.app.version));
       } else await load();
     } catch (error) { notify((error as Error).message, 'error'); }
-    finally { setOperating(false); }
+    finally { setOperating(false); setConfirm(undefined); }
   }
 
   return <div className="page-enter"><header className="page-header"><div><h1>{t('运行概览')}</h1><p>{t('节点状态、资源规模与入口流量')}</p></div><div className="page-actions">
-      {actions.has('system:reload_shaping') && runtime.shaping && <button className="btn" disabled={operating || restartVersion !== null} onClick={() => void operate('reload_shaping', '重载流量整形')}>{t('重载流量整形')}</button>}
+      {actions.has('system:reload_shaping') && runtime.shaping && <button className="btn" disabled={operating || restartVersion !== null} onClick={() => setConfirm({ action: 'reload_shaping', label: '重载流量整形' })}>{t('重载流量整形')}</button>}
       {actions.has('system:update') && (runtime.allow_server_update || runtime.server_update_available) && <button className="btn" disabled={operating || restartVersion !== null}
-        onClick={() => void operate('update', runtime.server_update_available ? '更新服务端' : '检查更新')}>{t(restartVersion !== null ? '等待服务重启' : runtime.server_update_available ? '更新服务端' : '检查更新')}</button>}
-      {discovery.session.is_admin && <button className="btn" aria-pressed={live} onClick={() => setLive(value => !value)}>{t(live ? '暂停刷新' : '恢复刷新')}</button>}
-      <span className={`poll-state ${pollError ? 'error' : 'ok'}`} title={pollError || t('实时更新正常')}>{pollError ? <AlertTriangle size={14} /> : null}{updatedAt ? new Date(updatedAt).toLocaleTimeString() : t('连接中')}</span><button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} /></button></div></header>
+        onClick={() => setConfirm({ action: 'update', label: runtime.server_update_available ? '更新服务端' : '检查更新' })}>{t(restartVersion !== null ? '等待服务重启' : runtime.server_update_available ? '更新服务端' : '检查更新')}</button>}
+      <span className={`poll-state ${pollError ? 'error' : live && discovery.session.is_admin ? 'ok' : ''}`} title={pollError || t(!discovery.session.is_admin ? '上次更新' : live ? '实时更新正常' : '自动刷新已暂停')}>{pollError ? <AlertTriangle size={14} /> : null}{updatedAt ? new Date(updatedAt).toLocaleTimeString() : t('连接中')}</span>
+      <RefreshControls auto={discovery.session.is_admin ? { running: live, toggle: () => setLive(value => !value) } : undefined}
+        loading={loading} onRefresh={() => void load()} />
+    </div></header>
+    {confirm && <ConfirmDialog title={t(confirm.label)} message={t('确认执行此服务端操作？')} danger={false}
+      busy={operating} onCancel={() => setConfirm(undefined)} onConfirm={() => void operate()} />}
     {discovery.session.is_admin && <div className="metric-grid">
       <Metric label={t('客户端')} value={loading && !data ? '—' : view.counts.clients ?? 0} note={`${view.counts.online_clients ?? 0} ${t('在线')}`} progress={percent(view.counts.online_clients, view.counts.clients)} />
       <Metric label={t('TCP 连接数')} value={runtime.tcpCount ?? '—'} note={t('当前连接')} color="var(--blue)" />

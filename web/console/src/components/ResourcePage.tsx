@@ -1,14 +1,16 @@
-import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, Eye, Filter, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RefreshCw, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, Edit3, Eye, Filter, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { creatableTunnelModes, proxyMode, tunnelModeOptions, type ResourceSpec } from '../lib/resources';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery, ResourceList } from '../lib/types';
+import ColumnPicker from './ColumnPicker';
 import HostRoutes from './HostRoutes';
 import LaunchEditor from './LaunchEditor';
 import ResourceEditor, { type ResourceTool } from './ResourceEditor';
 import { ConfirmDialog, Drawer } from './Overlay';
+import RefreshControls from './RefreshControls';
 import { RouteWarnings } from './RouteFields';
 
 interface Props {
@@ -47,10 +49,14 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const [expandedClients, setExpandedClients] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [columnKeys, setColumnKeys] = useState<string[]>(() => {
+    const defaults = spec.columns.map(column => column.key);
     try {
-      return JSON.parse(localStorage.getItem('nps-columns-' + spec.resource) || 'null') || spec.columns.map(column => column.key);
-    } catch { return spec.columns.map(column => column.key); }
+      const stored = JSON.parse(localStorage.getItem('nps-columns-' + spec.resource) || 'null');
+      const valid = Array.isArray(stored) ? defaults.filter(key => stored.includes(key)) : [];
+      return valid.length ? valid : defaults;
+    } catch { return defaults; }
   });
   const columns = spec.columns.filter(column => columnKeys.includes(column.key));
   const [page, setPage] = useState(Number(initialQuery.get('page') || 1) || 1);
@@ -140,10 +146,10 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     return () => window.removeEventListener('hashchange', syncQuery);
   }, [spec.resource]);
   useEffect(() => {
-    if (!live || tool || details || qrClient || confirm) return;
+    if (!live || refreshing || tool || details || qrClient || confirm) return;
     const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 5000);
     return () => window.clearInterval(timer);
-  }, [live, load, tool, details, qrClient, confirm]);
+  }, [live, load, refreshing, tool, details, qrClient, confirm]);
   useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify(columnKeys)); }, [columnKeys, spec.resource]);
   useEffect(() => {
     if (!locateID || loading || tool || details) return;
@@ -302,14 +308,14 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
 
   return <div className={`page-enter resource-page resource-${spec.resource}`}>
     <header className="page-header"><div><h1>{t(spec.title)}</h1><p>{t(spec.description)}</p></div><div className="page-actions">
-      <button className="icon-btn" onClick={() => void load()} aria-label={t('刷新')} title={t('刷新')}><RefreshCw /></button>
-      <button className="btn" aria-pressed={live} onClick={() => setLive(value => !value)}>{t(live ? '暂停刷新' : '恢复刷新')}</button>
-      <details className="column-picker"><summary className="btn">{t('显示列')}</summary><div className="panel">
-        {spec.columns.map(column => <label key={column.key}><input type="checkbox" checked={columnKeys.includes(column.key)}
-          disabled={columnKeys.length === 1 && columnKeys.includes(column.key)}
-          onChange={event => setColumnKeys(keys => event.target.checked ? [...keys, column.key] : keys.filter(key => key !== column.key))} />
-          {t(column.label)}</label>)}
-      </div></details>
+      <RefreshControls auto={{ running: live, toggle: () => setLive(value => !value) }} loading={refreshing}
+        onRefresh={async () => {
+          setRefreshing(true);
+          try { await load(false, true); }
+          finally { setRefreshing(false); }
+        }} />
+      <ColumnPicker columns={spec.columns} visible={columnKeys}
+        onChange={(key, checked) => setColumnKeys(keys => checked ? [...keys, key] : keys.filter(value => value !== key))} />
       {spec.resource === 'clients' && has('clear') && <button className="btn" onClick={() => ask({ id: 0, remark: t('全部客户端') }, 'clear')}><RotateCcw />{t('全部重置流量')}</button>}
       {clientManagement && has('ping') && <button className="btn" disabled={!pingable.length || pingable.some(item => pingResults[resourceID(item)] === '…')}
         onClick={() => void Promise.all(pingable.map(ping))}><Activity />{t('测试可见客户端')}</button>}
@@ -374,7 +380,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
               if (source >= 0 && peer !== source) void alterRoute('move', sourceID, { dir: peer < source ? 'up' : 'down' }, Math.abs(peer - source));
             } : undefined}>
           {canBatch && <td className="select-cell"><input type="checkbox" aria-label={`${t('选择')} #${item.id}`} disabled={!mutable(item)} checked={selected.has(Number(item.id))} onChange={event => { const next = new Set(selected); event.target.checked ? next.add(Number(item.id)) : next.delete(Number(item.id)); setSelected(next); }} /></td>}
-          {columns.map((column, index) => <td key={column.key}>{spec.resource === 'clients' && index === 0
+          {columns.map((column, index) => <td key={column.key} className={column.key === 'location' ? 'route-path-cell' : undefined}>{spec.resource === 'clients' && index === 0
             ? <div className="client-cell"><button className="icon-btn client-expand" aria-label={t(expanded ? '收起客户端信息' : '展开客户端信息')}
                 aria-expanded={expanded} aria-controls={`client-info-${item.id}`} onClick={() => setExpandedClients(current => {
                   const next = new Set(current);
@@ -391,7 +397,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         {spec.resource === 'clients' && mutable(item) && has('upgrade') && item.can_update && <button className="btn" onClick={() => ask(item, 'upgrade')}>{t('升级客户端')}</button>}
         {(spec.resource === 'clients' && item.id > 0 || spec.resource === 'tunnels' && item.mode === 'secret') &&
           <button className="icon-btn" aria-label={t('连接命令')} title={t('连接命令')} onClick={() => setTool({ kind: 'launch', id: item.id })}><Terminal /></button>}
-        {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme }); }}>{t('路由')}</button>}
+        {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme, location: routeSamplePath(item.location) }); }}>{t('路由')}</button>}
         {routeLink && <a className="btn" href={routeLink} target="_blank" rel="noreferrer">{t('打开路由')}</a>}
         {peer >= 0 && peers.length > 1 && <div className="row-actions">
           <button type="button" className="btn route-grip" draggable={!busy}
@@ -439,7 +445,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       </Fragment>;
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
-    <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><label>{t('每页')}<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ArrowUp className="rotate-90" /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ArrowDown className="rotate-90" /></button></div>
+    <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><label>{t('每页')}<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ChevronLeft /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ChevronRight /></button></div>
     {details && <ResourceDetails spec={spec} initial={details} actions={actions}
       allowClear={has('clear') && (mutable(details) || localClient(details))}
       allowEdit={has('update') && (mutable(details) || localClient(details))}
@@ -452,7 +458,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           setTool(null);
           void load(false, true);
         }} />}
-    {tool?.kind === 'routes' && <HostRoutes actions={actions} hostname={routeHost} scheme={tool.scheme}
+    {tool?.kind === 'routes' && <HostRoutes actions={actions} hostname={routeHost} scheme={tool.scheme} initialPath={tool.location}
       clientID={clientFilter} onChanged={() => void load()} onClose={() => setTool(null)}
       onOverride={(host, scheme, location) => { setTool(null); openEditor({ kind: 'create', host, scheme, location, clientID: clientFilter }); }}
       onLocate={id => {
@@ -495,6 +501,16 @@ function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify
   const fields = ['verify_key', 'local_addr', 'install_id', 'platform', 'version', 'last_online_time', 'service_kind',
     'target_type', 'location_kind', 'effective_rank', 'regex_rank', 'inherited_by', 'now_conn', 'upload_rate', 'download_rate'];
   const [pending, setPending] = useState(false);
+  const [clear, setClear] = useState<{ mode: string; label: string }>();
+  async function clearLimit() {
+    if (!clear || pending) return;
+    setPending(true);
+    try {
+      notify((await actionRequest(actions, spec.resource, 'clear', { id: item.id }, { mode: clear.mode })).msg);
+      onChanged();
+    } catch (error) { notify((error as Error).message, 'error'); }
+    finally { setPending(false); setClear(undefined); }
+  }
   const toggleModes = item.mode === 'mixProxy' ?
     [['http', 'http_proxy', '启用 HTTP 代理'], ['socks5', 'socks5_proxy', '启用 SOCKS5']] : [];
   const clearModes: Array<[string, string]> = [['flow', '重置流量'], ['flow_limit', '清除流量上限'], ['time_limit', '清除到期限制']];
@@ -518,15 +534,8 @@ function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify
           } catch (error) { notify((error as Error).message, 'error'); }
           finally { setPending(false); }
         }}><span>{t(label)}</span><small className={`badge ${(switches[field] ?? item[field]) ? 'ok' : 'off'}`}>{t((switches[field] ?? item[field]) ? '已启用' : '已停用')}</small>{(switches[field] ?? item[field]) ? <Square /> : <Play />}</button>)}
-      {allowClear && clearModes.map(([mode, label]) => <button className="control-item" key={mode} disabled={pending} onClick={async () => {
-        if (!window.confirm(t(label))) return;
-        setPending(true);
-        try {
-          notify((await actionRequest(actions, spec.resource, 'clear', { id: item.id }, { mode })).msg);
-          onChanged();
-        } catch (error) { notify((error as Error).message, 'error'); }
-        finally { setPending(false); }
-      }}><span>{t(label)}</span><RotateCcw /></button>)}
+      {allowClear && clearModes.map(([mode, label]) => <button className="control-item" key={mode} disabled={pending}
+        onClick={() => setClear({ mode, label })}><span>{t(label)}</span><RotateCcw /></button>)}
     </div></section>}
     <section className="detail-section"><h3>{t('运行状态')}</h3>
     <dl className="detail-grid">{spec.columns.map(column => <DetailRow key={column.key} label={t(column.label)}
@@ -536,6 +545,8 @@ function ResourceDetails({ spec, initial, actions, allowClear, allowEdit, notify
         value={t(item.https_just_proxy ? 'TLS 透传' : item.tls_offload ? 'TLS 卸载' : 'HTTPS 反向代理')} />}
     </dl>
     </section>
+    {clear && <ConfirmDialog title={t(clear.label)} message={`${t(spec.title)} #${item.id}`} busy={pending}
+      onCancel={() => setClear(undefined)} onConfirm={() => void clearLimit()} />}
     <RouteWarnings entries={item.route_warnings} />
     {item.connection_history && <details className="editor-group"><summary>{t('连接历史')}</summary>
       <pre className="console-output">{JSON.stringify(item.connection_history, null, 2)}</pre></details>}
@@ -635,12 +646,16 @@ function tunnelAddress(item: AnyRecord, serverIP = '') {
   return host ? `${host}:${item.port}` : item.port;
 }
 
-function siteURL(site: string, scheme: string, network: AnyRecord, location = '/') {
+function routeSamplePath(location = '/') {
+  const path = location.trim().replace(/^(?:\^~|=)\s*/, '');
+  return path.startsWith('/') ? path : '/';
+}
+
+function siteURL(site: string, scheme: string, network: AnyRecord, location?: string) {
   if (!/^[a-z0-9\p{L}][a-z0-9.\p{L}-]*$/iu.test(site)) return '';
   const https = scheme === 'https' || scheme !== 'http' && network.httpsEnabled;
   const port = Number(https ? network.httpsAccessPort : network.httpAccessPort);
-  const path = location.trim().replace(/^(?:\^~|=)\s*/, '');
-  return `${https ? 'https' : 'http'}://${site}${port && port !== (https ? 443 : 80) ? ':' + port : ''}${path.startsWith('/') ? path : '/'}`;
+  return `${https ? 'https' : 'http'}://${site}${port && port !== (https ? 443 : 80) ? ':' + port : ''}${routeSamplePath(location)}`;
 }
 
 function adaptLegacyItem(resource: string, item: AnyRecord) {

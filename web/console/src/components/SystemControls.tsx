@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Download, FileUp, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { actionRequest, pageData } from '../lib/api';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
 import { copyText } from '../lib/clipboard';
@@ -13,8 +14,11 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
   const { t } = useI18n();
   const [data, setData] = useState<AnyRecord>();
   const [file, setFile] = useState<File>();
+  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<{ label: string; run: () => Promise<unknown> }>();
+  const [exporting, setExporting] = useState(false);
+  const [confirm, setConfirm] = useState<{ label: string; message: string; run: () => Promise<unknown>; refresh?: boolean }>();
+  const [transferResult, setTransferResult] = useState<{ message: string; error?: boolean }>();
   const [reload, setReload] = useState<AnyRecord>();
   async function load() {
     setData(await pageData(discovery, 'global/index'));
@@ -22,13 +26,38 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
   useEffect(() => { void load().catch(error => notify(error.message, 'error')); }, [discovery, notify]);
   if (!data) return <p role="status">{t('载入中')}</p>;
   const change = (key: string, value: string) => setData(previous => ({ ...previous, [key]: value }));
-  async function run(operation: () => Promise<unknown>) {
+  async function run(operation: () => Promise<unknown>, refresh = true) {
     setBusy(true);
     try {
       await operation();
-      await load();
+      if (refresh) await load();
     } catch (error) { notify((error as Error).message, 'error'); }
     finally { setBusy(false); setConfirm(undefined); }
+  }
+  function clearFile() {
+    if (fileInput.current) fileInput.current.value = '';
+    setFile(undefined);
+  }
+  const exportConfig = actions.get('global:export');
+  async function downloadConfig() {
+    if (!exportConfig || exporting) return;
+    setExporting(true);
+    setTransferResult(undefined);
+    try {
+      const response = await fetch(exportConfig.path, { credentials: 'same-origin', cache: 'no-store' });
+      const filename = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1];
+      if (!response.ok || !filename || !response.headers.get('content-type')?.startsWith('application/json')) {
+        throw new Error(t('导出配置失败'));
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = filename;
+      download.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTransferResult({ message: t('已开始下载配置') });
+    } catch (error) { setTransferResult({ message: (error as Error).message, error: true }); }
+    finally { setExporting(false); }
   }
   return <div className="page-enter">
     <header className="page-header"><h1>{t('全局设置')}</h1></header>
@@ -62,23 +91,53 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     </section>}
     {actions.has('global:update_geo') && <section className="panel editor-group">
       <h2>{t('地理数据库')}</h2>
-      {(data.geo?.Files || []).map((entry: AnyRecord) => <div className="row-actions" key={entry.Name}>
-        <strong>{entry.Name}</strong><span>{entry.Version || '—'}</span>
-        <button className="btn" disabled={busy} onClick={() => setConfirm({ label: t('更新地理数据库') + ' · ' + entry.Name,
+      {(data.geo?.Files || []).map((entry: AnyRecord) => <div className="geo-setting" key={entry.Name}>
+        <div><strong>{entry.Name}</strong><span>{entry.Version || '—'}</span></div>
+        <button className="btn" disabled={busy} onClick={() => setConfirm({ label: t('更新地理数据库'), message: entry.Name,
           run: async () => notify((await actionRequest(actions, 'global', 'update_geo', { name: entry.Name })).msg) })}>{t('更新')}</button>
       </div>)}
     </section>}
-    {(actions.has('global:import') || actions.has('global:export')) && <section className="panel editor-group">
-      <h2>{t('导入和导出')}</h2>
-      {actions.has('global:export') && <a className="btn" href={actions.get('global:export')!.path}>{t('导出配置')}</a>}
-      {actions.has('global:import') && <div className="row-actions">
-        <input aria-label={t('配置文件')} type="file" accept=".json,application/json" onChange={event => setFile(event.target.files?.[0])} />
-        <button className="btn" disabled={!file || busy} onClick={() => setConfirm({ label: t('导入配置') + ' · ' + file?.name,
-          run: async () => notify((await actionRequest(actions, 'global', 'import', {}, { data: await file!.text() })).msg) })}>{t('导入配置')}</button>
-      </div>}
+    {(actions.has('global:import') || exportConfig) && <section className="panel editor-group config-transfer">
+      <header>
+        <h2>{t('导入和导出')}</h2>
+        {exportConfig && <a className="btn" href={exportConfig.path} aria-disabled={exporting} aria-busy={exporting}
+          onClick={event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            void downloadConfig();
+          }}><Download />{t(exporting ? '正在导出…' : '导出配置')}</a>}
+      </header>
+      {actions.has('global:import') && <form className="config-import" onSubmit={event => {
+        event.preventDefault();
+        if (!file || busy) return;
+        setConfirm({ label: t('导入配置'), message: t('将从“{file}”添加配置条目。').replace('{file}', () => file.name), refresh: false,
+          run: async () => {
+            setTransferResult(undefined);
+            try {
+              const result = await actionRequest(actions, 'global', 'import', {}, { data: await file.text() });
+              clearFile();
+              setTransferResult({ message: result.msg });
+            } catch (error) { setTransferResult({ message: (error as Error).message, error: true }); }
+          } });
+      }}>
+        <div className="file-selection">
+          <label className="btn file-picker">
+            <FileUp />{t('选择文件')}
+            <input ref={fileInput} aria-label={t('配置文件')} type="file" accept=".json,application/json"
+              disabled={busy} onChange={event => { setFile(event.target.files?.[0]); setTransferResult(undefined); }} />
+          </label>
+          <span className="file-name" role="status" title={file?.name}>{file?.name || t('未选择 JSON 文件')}</span>
+          {file && <button type="button" className="icon-btn" aria-label={t('清除所选文件')} title={t('清除所选文件')}
+            disabled={busy} onClick={() => { clearFile(); setTransferResult(undefined); fileInput.current?.focus(); }}><X /></button>}
+        </div>
+        <button type="submit" className="btn primary" disabled={!file || busy}><Upload />{t(busy ? '处理中…' : '导入配置')}</button>
+      </form>}
+      <div role="status">{transferResult && <p className={`transfer-feedback ${transferResult.error ? 'error' : ''}`}>
+        {transferResult.error ? <AlertCircle /> : <CheckCircle2 />}{transferResult.message}
+      </p>}</div>
     </section>}
-    {confirm && <ConfirmDialog title={confirm.label} message={confirm.label} busy={busy} onCancel={() => setConfirm(undefined)}
-      onConfirm={() => void run(confirm.run)} />}
+    {confirm && <ConfirmDialog title={confirm.label} message={confirm.message} danger={false} busy={busy} onCancel={() => setConfirm(undefined)}
+      onConfirm={() => void run(confirm.run, confirm.refresh)} />}
   </div>;
 }
 

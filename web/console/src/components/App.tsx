@@ -1,5 +1,5 @@
 import { Ban, Cable, ChevronRight, CircleGauge, CircleHelp, Globe2, KeyRound, Languages, LogOut, Menu, Moon, Network, RefreshCw, RotateCcw, ServerCog, Settings, Sun, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { actionMap, getDiscovery, request } from '../lib/api';
 import { resourceSpecs } from '../lib/resources';
 import { I18nProvider, useI18n } from '../lib/i18n';
@@ -10,7 +10,7 @@ import { BanList } from './SettingsPage';
 import SecurityKeys from './SecurityKeys';
 import ResourcePage from './ResourcePage';
 import { GlobalSettings, InstallCommands } from './SystemControls';
-import { Toasts, type ToastItem } from './Overlay';
+import { ConfirmDialog, Toasts, type ToastItem } from './Overlay';
 
 const pageInfo: Record<PageKey, { label: string; icon: LucideIcon }> = {
   dashboard: { label: '运行概览', icon: CircleGauge }, clients: { label: '客户端', icon: Cable }, tunnels: { label: '隧道', icon: Network },
@@ -30,6 +30,10 @@ function AppContent() {
   const [page, setPage] = useState<PageKey>(hashPage);
   const [showInstall, setShowInstall] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => typeof localStorage !== 'undefined' && localStorage.getItem('nps-theme') === 'dark' ? 'dark' : 'light');
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { const id = Date.now() + Math.random(); setToasts(items => [...items, { id, message, type }]); window.setTimeout(() => setToasts(items => items.filter(item => item.id !== id)), type === 'error' ? 5200 : 2600); }, []);
@@ -46,6 +50,25 @@ function AppContent() {
     return () => window.removeEventListener('hashchange', handler);
   }, [selectPage]);
   useEffect(() => { window.scrollTo(0, 0); }, [page, showInstall]);
+  useLayoutEffect(() => {
+    if (!mobileOpen || !main.current) return;
+    const background = main.current;
+    const compact = window.matchMedia('(max-width: 820px)');
+    const resize = () => { if (!compact.matches) setMobileOpen(false); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    background.inert = true;
+    sidebar.current?.querySelector<HTMLElement>('.nav-item.active, .nav-item')?.focus();
+    compact.addEventListener('change', resize);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      background.inert = false;
+      compact.removeEventListener('change', resize);
+      window.removeEventListener('keydown', onKey);
+      menuTrigger.current?.focus({ preventScroll: true });
+    };
+  }, [mobileOpen]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('nps-theme', theme); document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#10171a' : '#f3f6f8'); }, [theme]);
 
   const actions = useMemo(() => discovery ? actionMap(discovery) : new Map(), [discovery]);
@@ -75,19 +98,14 @@ function AppContent() {
   }
   const currentInfo = pageInfo[page];
   return <div className="app-shell">{mobileOpen && <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} />}
-    <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}><div className="sidebar-brand"><div className="brand-mark">N</div><div><div className="brand-name">{discovery.app.name}</div><small>{discovery.app.version || 'Management'}</small></div></div>
-      <div className="nav-label">{t('控制台')}</div><nav className="nav-list">{pages.map(key => { const info = pageInfo[key]; const Icon = info.icon; return <button key={key} className={`nav-item ${key === page ? 'active' : ''}`} onClick={() => { selectPage(key); setMobileOpen(false); }}><Icon />{t(info.label)}{key === page && <ChevronRight size={14} style={{ marginLeft: 'auto' }} />}</button>; })}</nav>
+    <aside id="console-sidebar" ref={sidebar} className={`sidebar ${mobileOpen ? 'open' : ''}`}><div className="sidebar-brand"><div className="brand-mark">N</div><div><div className="brand-name">{discovery.app.name}</div><small>{discovery.app.version || 'Management'}</small></div></div>
+      <div className="nav-label">{t('控制台')}</div><nav className="nav-list">{pages.map(key => { const info = pageInfo[key]; const Icon = info.icon; return <button key={key} aria-current={key === page ? 'page' : undefined} className={`nav-item ${key === page ? 'active' : ''}`} onClick={() => { selectPage(key); setMobileOpen(false); }}><Icon />{t(info.label)}{key === page && <ChevronRight size={14} style={{ marginLeft: 'auto' }} />}</button>; })}</nav>
       <div className="sidebar-foot"><div className="identity"><strong>{discovery.session.username || t('已认证用户')}</strong><span>{discovery.session.is_admin ? t('系统管理员') : discovery.session.kind || t('用户')}</span></div></div>
     </aside>
-    <main className="main"><header className="topbar"><button className="icon-btn mobile-menu" onClick={() => setMobileOpen(true)} aria-label={t('打开菜单')}><Menu /></button><span className="topbar-title">{currentInfo && t(currentInfo.label)}</span><div className="topbar-actions">
+    <main className="main" ref={main}><header className="topbar"><button className="icon-btn mobile-menu" ref={menuTrigger} onClick={() => setMobileOpen(true)} aria-label={t('打开菜单')} aria-controls="console-sidebar" aria-expanded={mobileOpen}><Menu /></button><span className="topbar-title">{currentInfo && t(currentInfo.label)}</span><div className="topbar-actions">
       <button className="icon-btn" type="button" onClick={() => setShowInstall(true)} title={t('帮助')} aria-label={t('帮助')}><CircleHelp /></button>
       <button className="icon-btn" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')} title={language === 'zh' ? 'English' : '中文'} aria-label={t('切换语言')}><Languages /></button>
-      <button className="icon-btn" title={t('恢复默认页面设置')} aria-label={t('恢复默认页面设置')} onClick={() => {
-        if (!window.confirm(t('恢复默认页面设置'))) return;
-        for (const name of ['clients', 'tunnels', 'hosts']) localStorage.removeItem('nps-columns-' + name);
-        history.replaceState(null, '', '#/' + page);
-        window.location.reload();
-      }}><RotateCcw /></button>
+      <button className="icon-btn" title={t('恢复默认页面设置')} aria-label={t('恢复默认页面设置')} onClick={() => setConfirmReset(true)}><RotateCcw /></button>
       <button className="icon-btn" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title={t('切换主题')} aria-label={t('切换主题')}>{theme === 'light' ? <Moon /> : <Sun />}</button>
       <button className="icon-btn" onClick={() => void logout()} title={t('退出登录')} aria-label={t('退出登录')}><LogOut /></button>
     </div></header>
@@ -95,6 +113,12 @@ function AppContent() {
       {showInstall ? <InstallCommands discovery={discovery} notify={notify} onClose={() => setShowInstall(false)} />
         : pages.includes(page) && <div key={page}>{renderPage(page, discovery, actions, notify)}</div>}
     </section></main>
+    {confirmReset && <ConfirmDialog title={t('恢复默认页面设置')} message={t('恢复默认显示列并清除当前页面的筛选和分页设置。')} danger={false}
+      onCancel={() => setConfirmReset(false)} onConfirm={() => {
+        for (const name of ['clients', 'tunnels', 'hosts']) localStorage.removeItem('nps-columns-' + name);
+        history.replaceState(null, '', '#/' + page);
+        window.location.reload();
+      }} />}
     <Toasts items={toasts} dismiss={id => setToasts(items => items.filter(item => item.id !== id))} />
   </div>;
 }

@@ -11,15 +11,15 @@ const outcomes: Record<string, string> = {
   lost_to_longer_prefix: '更长的前缀优先', lost_tie: '排序靠前的规则优先', lost_to_regex: '正则规则优先', lost_to_prefix: '前缀规则优先',
 };
 
-export default function HostRoutes({ actions, hostname, clientID, scheme: siteScheme, onClose, onChanged, onLocate, onOverride }: {
-  actions: Map<string, ActionEntry>; hostname: string; clientID: string; scheme?: string;
+export default function HostRoutes({ actions, hostname, clientID, scheme: siteScheme, initialPath = '/', onClose, onChanged, onLocate, onOverride }: {
+  actions: Map<string, ActionEntry>; hostname: string; clientID: string; scheme?: string; initialPath?: string;
   onClose: () => void; onChanged: () => void; onLocate: (id: number) => void;
   onOverride: (host: string, scheme: string, location: string) => void;
 }) {
   const { t } = useI18n();
   const [host, setHost] = useState(hostname);
   const [scheme, setScheme] = useState(siteScheme === 'http' ? 'http' : 'https');
-  const [path, setPath] = useState('/');
+  const [path, setPath] = useState(initialPath);
   const [result, setResult] = useState<AnyRecord>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,11 +31,11 @@ export default function HostRoutes({ actions, hostname, clientID, scheme: siteSc
   useEffect(() => {
     if (!hostname) return;
     let alive = true;
-    void actionRequest(actions, 'hosts', 'match', {}, { host: hostname, scheme: siteScheme === 'http' ? 'http' : 'https', path: '/', client_id: clientID })
+    void actionRequest(actions, 'hosts', 'match', {}, { host: hostname, scheme: siteScheme === 'http' ? 'http' : 'https', path: initialPath, client_id: clientID })
       .then(data => { if (alive && !searched.current) { setTested(hostname); setResult(data); } })
       .catch(cause => { if (alive && !searched.current) setError(cause.message); });
     return () => { alive = false; };
-  }, [actions, clientID, hostname, siteScheme]);
+  }, [actions, clientID, hostname, initialPath, siteScheme]);
 
   async function run(action: string, params: AnyRecord) {
     if (busy) return;
@@ -60,29 +60,29 @@ export default function HostRoutes({ actions, hostname, clientID, scheme: siteSc
   const tables = result && [
     ['table', '生效顺序'], ['candidates', '匹配候选'], ['overridden', '覆盖的条目'], ['excluded', '排除的条目'],
   ];
-  return <Drawer title={t('路由命中测试')} onClose={onClose} footer={<button className="btn" onClick={onClose}>{t('关闭')}</button>}>
-    <form onSubmit={search} className="form-grid">
+  return <Drawer title={t('路由命中测试')} busy={busy} onClose={onClose} footer={<button className="btn" disabled={busy} onClick={onClose}>{t('关闭')}</button>}>
+    <form onSubmit={search} className="form-grid route-match-form">
       <label className="field">{t('协议')}<select value={scheme} onChange={event => setScheme(event.target.value)}><option>https</option><option>http</option></select></label>
       <label className="field">{t('域名')}<input name="host" value={host} onChange={event => setHost(event.target.value)} required /></label>
       <label className="field">{t('路径')}<input name="path" value={path} onChange={event => setPath(event.target.value)} /></label>
-      <button className="btn primary" type="submit" disabled={busy}>{t('测试')}</button>
+      <button className="btn primary" type="submit" disabled={busy}>{t(busy ? '处理中…' : '测试')}</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {result && <div className="detail-sections">
-      <dl className="details-list">
+    {result && <div className="detail-sections route-match-results">
+      <dl className="detail-grid">
         <div><dt>{t('命中条目')}</dt><dd>{result.winner ? '#' + (result.winner.id || '—') + ' · ' + result.winner.pattern : '—'}</dd></div>
         <div><dt>{t('主站点')}</dt><dd>{result.primary || t('此协议没有启用的匹配站点')}</dd></div>
         <div><dt>{t('改写路径')}</dt><dd>{result.rewritten || '—'}</dd></div>
         <div><dt>{t('捕获组')}</dt><dd>{result.captures?.join(', ') || '—'}</dd></div>
       </dl>
-      {result.chain?.length > 0 && <details><summary>{t('继承链')}</summary><ol>{result.chain.map((entry: AnyRecord) =>
+      {result.chain?.length > 0 && <details className="route-disclosure"><summary>{t('继承链')}</summary><ol>{result.chain.map((entry: AnyRecord) =>
         <li key={entry.pattern}><code>{entry.pattern}</code> · {t(entry.skipped ? '此协议没有启用的匹配站点' : entry.rank === 0 ? '主站点' : '继承来源')}</li>)}</ol></details>}
-      {tables?.map(([key, label]) => result[key]?.length > 0 && <details key={key} open={key === 'candidates' || key === 'table'}>
+      {tables?.map(([key, label]) => result[key]?.length > 0 && <details className="route-disclosure" key={key} open={key === 'candidates' || key === 'table'}>
         <summary>{t(label)} · {result[key].length}</summary>
-        <div className="table-wrap route-entry-table"><table><thead><tr><th>{t('域名')}</th><th>{t('路径')}</th><th>{t('目标')}</th><th>{t('状态')}</th><th>{t('操作')}</th></tr></thead>
+        <div className="table-wrap route-entry-table" role="region" aria-label={t(label)} tabIndex={0}><table><thead><tr><th>{t('域名')}</th><th>{t('路径')}</th><th>{t('目标')}</th><th>{t('状态')}</th><th>{t('操作')}</th></tr></thead>
           <tbody>{result[key].map((entry: AnyRecord, index: number) => <tr key={index}>
-            <td>{entry.pattern}{entry.inherited && <> · {t('继承来源')}</>}</td><td>{entry.location || (entry.location_kind === 'other' ? t('其他客户端的规则') : entry.location_kind)}<RouteWarnings entries={entry.route_warnings} /></td>
-            <td>{entry.target}</td><td>{entry.outcome ? t(outcomes[entry.outcome] || entry.outcome) : entry.excluded_by}</td>
+            <td>{entry.pattern}{entry.inherited && <> · {t('继承来源')}</>}</td><td><span className="mono">{entry.location || (entry.location_kind === 'other' ? t('其他客户端的规则') : entry.location_kind)}</span><RouteWarnings entries={entry.route_warnings} /></td>
+            <td className="mono">{entry.target}</td><td>{entry.outcome ? t(outcomes[entry.outcome] || entry.outcome) : entry.excluded_by}</td>
             <td><div className="row-actions">
               {entry.id > 0 && <button className="btn" onClick={() => onLocate(entry.id)}>{t('定位规则')}</button>}
               {key === 'table' && entry.inherited && entry.id > 0 && actions.has('hosts:create') &&

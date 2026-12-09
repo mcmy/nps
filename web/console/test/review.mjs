@@ -73,8 +73,10 @@ export async function verifyModernReview(browser, panel) {
   });
   await page.reload();
   await button('检查更新').click();
+  await button('确认').click();
   await button('更新服务端').click();
   const reload = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+  await button('确认').click();
   await button('等待服务重启').waitFor();
   await reload;
   await page.getByText('review-new', { exact: true }).waitFor();
@@ -157,6 +159,23 @@ export async function verifyModernReview(browser, panel) {
   }
 
   await nav('客户端');
+  const showColumns = button('显示列');
+  await showColumns.click();
+  const columnID = page.locator('.column-options').getByRole('checkbox', { name: 'ID', exact: true });
+  assert(await columnID.evaluate(element => element === document.activeElement));
+  await page.keyboard.press('Space');
+  assert.equal(await columnID.isChecked(), false);
+  assert.equal(await page.getByRole('columnheader', { name: 'ID', exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await showColumns.getAttribute('aria-expanded'), 'false');
+  assert(await showColumns.evaluate(element => element === document.activeElement));
+  await page.reload();
+  await showColumns.click();
+  assert.equal(await columnID.isChecked(), false);
+  await columnID.check();
+  await page.locator('h1').click();
+  assert.equal(await showColumns.getAttribute('aria-expanded'), 'false');
+
   await button('新增').click();
   assert.equal(await input('config_conn_allow').inputValue(), '1');
   assert.equal(await input('crypt').inputValue(), '1');
