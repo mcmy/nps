@@ -62,6 +62,7 @@ func (a *App) UpdateServer(c Context) {
 
 func (a *App) GetTunnel(c Context) {
 	rows, count := a.Services.Index.ListTunnels(webservice.TunnelListInput{
+		IsAdmin:  sessionBool(c, "isAdmin"),
 		Offset:   requestIntValue(c, "offset"),
 		Limit:    requestIntValue(c, "limit"),
 		Type:     requestEscapedString(c, "type"),
@@ -133,6 +134,9 @@ func (a *App) GetOneTunnel(c Context) {
 	} else {
 		row := tunnelRateRows([]*model.Tunnel{tunnel})[0]
 		row.TimeLimitLocal = localTimeLimit(row.Flow)
+		if row.Mode == model.ModeClientLink && a.Services.Runtime != nil {
+			row.RunStatus = a.Services.Runtime.TunnelRunning(id)
+		}
 		respondCodeData(c, 1, row)
 	}
 }
@@ -329,6 +333,11 @@ func tunnelInput(c Context, cfg *servercfg.Snapshot) webservice.TunnelInput {
 	isAdmin := sessionBool(c, "isAdmin")
 	tunnel := new(model.Tunnel)
 	requestSettings(c, model.TunnelSettings, tunnel)
+	if ip := requestString(c, "link_listen_ip"); ip != "" {
+		if tunnel.Mode == model.ModeClientLink || tunnel.Mode == "" && tunnel.LinkClientID != 0 {
+			tunnel.ServerIp = ip
+		}
+	}
 	return webservice.TunnelInput{
 		ID:             requestIntValue(c, "id"),
 		ClientID:       requestIntValue(c, "client_id"),

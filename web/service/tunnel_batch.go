@@ -43,6 +43,9 @@ func (s DefaultIndexService) AddTunnels(input TunnelInput) ([]TunnelMutation, er
 		}
 		return []TunnelMutation{m}, nil
 	}
+	if input.form().Mode == model.ModeClientLink {
+		return nil, fmt.Errorf("%w: a client link needs a single listen port", ErrPortRange)
+	}
 	ports := netaddr.GetPorts(spec)
 	form := input.form()
 	if len(ports) == 0 {

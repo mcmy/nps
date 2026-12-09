@@ -82,6 +82,8 @@ func DialConfig(cfg *config.CommonConfig, server string) (session.DialConfig, er
 		MaxLanes:       cfg.MaxLanes,
 		Exit:           exit,
 		PeerExit:       client.NewCorePeerExit(exit),
+		ManagedListen:  client.PrepareClientLink,
+		ManagedNetwork: client.ClientLinkNetwork(),
 		Puncher:        client.NewCorePuncher(localIP, session.QUICConfig, session.DirectALPN),
 		Health:         client.NewCoreHealth,
 		CanUpdate:      client.UpdateEnabled(),

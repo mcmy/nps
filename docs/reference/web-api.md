@@ -54,6 +54,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | --- | --- |
 | `/index/index` | 仪表盘 |
 | `/index/tcp`、`/index/udp`、`/index/mix`、`/index/secret`、`/index/service` | TCP 隧道、UDP 隧道、混合代理、点对点访问、虚拟后端（只读）列表 |
+| `/index/clientlink` | 客户端互联列表，仅管理员 |
 | `/index/socks5`、`/index/http` | 只显示 SOCKS5、HTTP 代理的列表（在混合代理页管理） |
 | `/index/host`、`/index/hostlist` | 域名转发列表 |
 | `/index/all` | 按客户端展示的隧道列表（参数 `client_id`） |
@@ -94,7 +95,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | 参数 | 说明 |
 | --- | --- |
 | `client_id` | 所属客户端 ID |
-| `type` | 隧道类型：`tcp`、`udp`、`mixProxy`、`httpProxy`、`socks5`、`secret`。虚拟后端由客户端上报，不能从这里新增 |
+| `type` | 隧道类型：`tcp`、`udp`、`mixProxy`、`httpProxy`、`socks5`、`secret`、`clientlink`。虚拟后端由客户端上报，不能从这里新增 |
 | `server_ip` | 服务端监听地址，留空为所有地址 |
 | `port` | 服务端监听端口，`0` 或留空自动分配。新增 `tcp`、`udp` 隧道时可写端口范围，见下 |
 | `target` | 目标地址，一行一个 `ip:端口`；多行即负载均衡（仅 TCP 隧道） |
@@ -109,6 +110,11 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `proxy_protocol_each` | `1` 时每个 UDP 包都带 PROXY 头（符合 PROXY v2 规范）；默认 `0`，只在首包带；只对 UDP 隧道生效 |
 | `local_proxy` | 由服务端连接目标（`0`/`1`），受 `allow_local_proxy` 约束 |
 | `no_relay` | 点对点隧道禁止经服务端中转（`0` 允许，默认；`1` 禁止，只能直连） |
+| `link_listen_ip` | `clientlink` 专用。客户端 A 的监听地址，`client_id` 选择 A，`port` 指定具体监听端口 |
+| `link_client_id` | `clientlink` 专用。客户端 B 的 ID |
+| `link_target_port` | `clientlink` 专用。客户端 B 在 `127.0.0.1` 上监听的服务端口，必填 |
+| `link_protocol` | `clientlink` 专用。监听 `tcp`、`udp` 或 `all` |
+| `link_mode` | `clientlink` 专用。`auto` 自动、`relay` 仅中转、`direct` 仅直连 |
 | `remark` | 备注 |
 | `compress` | 这条隧道的压缩算法：空为跟随客户端，`snappy`、`zstd`，`off` 不压缩 |
 | `max_conn` | 最大连接数，`0` 不限 |

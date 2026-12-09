@@ -15,6 +15,7 @@
     * [UDP 隧道](/guide/tunnels/udp.md)
     * [域名转发](/guide/tunnels/domain-forwarding.md)
     * [点对点访问](/guide/tunnels/secret.md)
+    * [客户端互联](/guide/tunnels/client-link.md)
     * [混合代理](/guide/tunnels/mixed-proxy.md)
     * [透明代理](/guide/tunnels/transparent.md)
     * [虚拟后端](/guide/tunnels/virtual-backend.md)

@@ -39,6 +39,12 @@ func (s *Server) ReplaceTunnel(previous, proposed *model.Tunnel, commit func() e
 	if err != nil || current != previous {
 		return errors.New("tunnel changed before it could be saved")
 	}
+	if previous.View().Mode == model.ModeClientLink || proposed.View().Mode == model.ModeClientLink {
+		if previous.View().Mode != proposed.View().Mode {
+			return errors.New("client link mode cannot be changed")
+		}
+		return s.replaceManagedTunnel(previous, proposed, commit)
+	}
 	if err = s.checkTunnelPort(proposed); err != nil {
 		return rejectedTunnelBind(proposed, err)
 	}

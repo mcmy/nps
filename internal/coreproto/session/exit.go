@@ -28,6 +28,9 @@ func (s *clientSession) serveStream(ctx context.Context, st *zmux.Stream) {
 		return
 	}
 	switch op {
+	case wire.OpManagedListen:
+		s.serveManagedListen(ctx, lc, fields)
+		return
 	case wire.OpLink:
 		s.serveProviderLink(ctx, lc, fields)
 		return

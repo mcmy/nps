@@ -245,7 +245,7 @@ func clearClientStatus(repo Repository, client *model.Client, name string) {
 			return true
 		})
 		repo.RangeTunnels(func(tunnel *model.Tunnel) bool {
-			if tunnel.Client.Id == client.Id {
+			if tunnel.Client.Id == client.Id && tunnel.View().Mode != model.ModeClientLink {
 				tunnel.Flow.ResetTraffic()
 			}
 			return true

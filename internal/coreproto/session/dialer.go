@@ -72,7 +72,9 @@ type DialConfig struct {
 	Exit coreapi.Exit
 	// PeerExit makes the exit of a link this client provides under its
 	// policy (§9.3); nil refuses LINK.
-	PeerExit func(coreapi.LinkPolicy) (coreapi.Exit, error)
+	PeerExit       func(coreapi.LinkPolicy) (coreapi.Exit, error)
+	ManagedListen  func(context.Context, coreapi.ManagedListen, coreapi.Visitor) (coreapi.ManagedBinding, error)
+	ManagedNetwork []byte
 	// Puncher makes the direct paths of links; nil is relay only.
 	Puncher coreapi.Puncher
 	// CompressLimits are the receive limits of compressed streams (§7.4).
@@ -499,7 +501,11 @@ func (d *Dialer) establish(ctx context.Context, ca carrier, mode zmux.RecordMode
 		pin = &id
 	}
 	visitorOnly := d.visitorOnly.Load()
-	hello := clientHello(d.cfg.Agent, d.cfg.Label, localIP(ca.pipe), d.cfg.InstallID, d.cfg.CanUpdate, visitorOnly)
+	var managed [][]byte
+	if d.cfg.ManagedListen != nil {
+		managed = append(managed, d.cfg.ManagedNetwork)
+	}
+	hello := clientHello(d.cfg.Agent, d.cfg.Label, localIP(ca.pipe), d.cfg.InstallID, d.cfg.CanUpdate, visitorOnly, managed...)
 	shape := d.plan()
 	gate := raceGateOf(ctx)
 	var held atomic.Bool

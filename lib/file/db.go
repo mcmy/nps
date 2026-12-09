@@ -237,6 +237,11 @@ func (s *DbUtils) UpdateTask(t *model.Tunnel) error {
 // UpdateTaskWithTrafficReset resets the accepted task's shared counters
 // before writing its updated settings. A rejected change leaves them intact.
 func (s *DbUtils) UpdateTaskWithTrafficReset(t *model.Tunnel, reset bool) error {
+	if t.Mode == model.ModeClientLink {
+		if old, ok := s.JsonDb.Tasks.Load(t.Id); ok && old != t {
+			return s.replaceClientLink(old.(*model.Tunnel), t, reset)
+		}
+	}
 	if err := s.JsonDb.taskPasswords.reserve(t, !t.NoStore); err != nil {
 		return err
 	}
@@ -253,6 +258,43 @@ func (s *DbUtils) UpdateTaskWithTrafficReset(t *model.Tunnel, reset bool) error 
 	s.JsonDb.indexTunnel(t.Id)
 	logStoreError(s.JsonDb.StoreTasksToJsonFile())
 	s.tunnelSaved(t)
+	return nil
+}
+
+// replaceClientLink keeps the old record and shared rate state authoritative
+// until the staged replacement can be written to disk.
+func (s *DbUtils) replaceClientLink(old, proposed *model.Tunnel, reset bool) error {
+	normalizeTask(proposed)
+	if old.View().Mode != model.ModeClientLink || proposed.Password != "" || proposed.NoStore {
+		return errors.New("invalid client link replacement")
+	}
+	store := s.JsonDb
+	store.taskLock.Lock()
+	current, ok := store.Tasks.Load(proposed.Id)
+	if !ok || current != old {
+		store.taskLock.Unlock()
+		return errors.New("client link changed before it could be saved")
+	}
+	snapshot := proposed.Clone()
+	limits := snapshot.Flow.Values()
+	snapshot.Flow = old.Clone().Flow
+	snapshot.Flow.SetLimits(limits.FlowLimit, limits.TimeLimit)
+	if reset {
+		snapshot.Flow.ResetTraffic()
+	}
+	if err := storeSyncMapReplacingTunnel(&store.Tasks, store.TaskFilePath, snapshot); err != nil {
+		store.taskLock.Unlock()
+		return err
+	}
+	proposed.AdoptRuntime(old)
+	if reset {
+		proposed.Flow.ResetTraffic()
+	}
+	store.Tasks.Store(proposed.Id, proposed)
+	store.indexTunnel(proposed.Id)
+	store.taskLock.Unlock()
+	store.notifyEntriesChanged()
+	s.tunnelSaved(proposed)
 	return nil
 }
 
@@ -841,7 +883,9 @@ func (s *DbUtils) RangeClientCertHosts(clientID int, fn func(*model.Host) bool) 
 func (s *DbUtils) ClientTunnel(c *model.Client, t *model.Tunnel) (tt *model.Tunnel, exist bool) {
 	s.JsonDb.Tasks.Range(func(key, value any) bool {
 		v := value.(*model.Tunnel)
-		if v.Client.Id == c.Id && ((v.Port == t.Port && t.Port != 0) || (t.Password != "" && v.View().Password == t.Password)) {
+		view := v.View()
+		if view.Mode != model.ModeClientLink && v.Client.Id == c.Id &&
+			((v.Port == t.Port && t.Port != 0) || (t.Password != "" && view.Password == t.Password)) {
 			exist = true
 			tt = v
 			return false

@@ -77,6 +77,9 @@ func accessRefused(client int, src netip.AddrPort, extra ...any) {
 // password (§9.1). It is the one place the core protocol reads a secret task;
 // the task is checked again on every PIPE and PUNCH through the grant's Valid.
 func (s *Bridge) coreResolveLink(client int, r coreapi.LinkResolve) (*coreapi.LinkGrant, error) {
+	if value, ok := s.clientLinks.Load(string(r.AccessID)); ok {
+		return value.(*ClientLinkLease).grant(r)
+	}
 	refused := coreapi.LinkNotAllowed()
 	if len(r.AccessID) == 0 || !s.guessesLeft(client) {
 		return nil, refused

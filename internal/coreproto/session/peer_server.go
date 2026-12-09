@@ -308,7 +308,7 @@ func (s *serverSession) serveLinkOpen(ctx context.Context, lc *linkConn, fields 
 		failLink(lc, true, wire.CodeNotAllowed)
 		return
 	}
-	r := coreapi.LinkResolve{Tunnel: int(o.Tunnel), Source: s.t.src, ServerExit: o.ServerExit}
+	r := coreapi.LinkResolve{Session: s, Tunnel: int(o.Tunnel), Source: s.t.src, ServerExit: o.ServerExit}
 	if len(o.Access) > 0 {
 		id, proof, ok := wire.SplitAccess(o.Access)
 		if !ok {
@@ -322,10 +322,17 @@ func (s *serverSession) serveLinkOpen(ctx context.Context, lc *linkConn, fields 
 		failLink(lc, true, linkFailCode(err))
 		return
 	}
+	if g.Lease != nil && !g.Valid() {
+		failLink(lc, true, wire.CodeNotAllowed)
+		return
+	}
 	l := &peerLink{visitor: s.ClientID(), grant: g, paths: map[wire.Op]*linkPath{}, exits: map[*linkConn]struct{}{}, relayChange: make(chan struct{}, 1)}
 	if g.ServerExit {
 		s.holdExitLink(lc, l)
 		return
+	}
+	if g.Mode != "" {
+		o.ConnMode = ConnModeOf(g.Mode)
 	}
 	noRelay := !relayAllowed(g)
 	if noRelay && o.ConnMode == wire.ConnRelay {
@@ -425,6 +432,12 @@ func (s *serverSession) holdExitLink(lc *linkConn, l *peerLink) {
 // openProviderLink opens the LINK to the provider and registers the link.
 func (a *Acceptor) openProviderLink(ctx context.Context, l *peerLink, mode uint64) (uint64, *wire.LinkReply) {
 	prov := a.providerOf(l.grant.Provider)
+	if l.grant.ProviderSession != nil {
+		prov, _ = l.grant.ProviderSession.(*serverSession)
+		if prov != nil && (prov.Closed() || prov.Suspended()) {
+			prov = nil
+		}
+	}
 	if prov == nil {
 		return wire.CodeTunnelOffline, nil
 	}
@@ -477,7 +490,12 @@ func (a *Acceptor) openProviderLink(ctx context.Context, l *peerLink, mode uint6
 		a.dropLink(l)
 		return linkFailCode(err), nil
 	}
+	stop := func() bool { return false }
+	if l.grant.Lease != nil {
+		stop = context.AfterFunc(l.grant.Lease, func() { l.end(wire.CodeNotAllowed); a.dropLink(l) })
+	}
 	a.wg.Go(func() {
+		defer stop()
 		_, _ = io.Copy(io.Discard, lc)
 		l.end(wire.CodeOK)
 		a.dropLink(l)
@@ -513,7 +531,7 @@ func relayAllowed(g *coreapi.LinkGrant) bool {
 // checkLink is the check of every PIPE, PUNCH and server-exit stream (§4.6).
 func (s *serverSession) checkLink(id uint64) *peerLink {
 	l := s.a.linkOf(id)
-	if l == nil || l.visitor != s.ClientID() || l.grant.Valid != nil && !l.grant.Valid() {
+	if l == nil || l.visitor != s.ClientID() || l.grant.Origin != nil && l.grant.Origin != s || l.grant.Valid != nil && !l.grant.Valid() {
 		return nil
 	}
 	return l
@@ -529,6 +547,10 @@ func (s *serverSession) servePath(ctx context.Context, lc *linkConn, op wire.Op,
 	h := s.a.hooks.Load()
 	l := s.checkLink(o.LinkID)
 	if l == nil || l.provider == nil || h == nil || op == wire.OpPunch && h.Coordinate == nil {
+		lc.abort(wire.CodeNotAllowed)
+		return
+	}
+	if op == wire.OpPunch && l.grant.Mode == "relay" {
 		lc.abort(wire.CodeNotAllowed)
 		return
 	}

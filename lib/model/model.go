@@ -755,7 +755,14 @@ type Tunnel struct {
 	ReadOnly       bool
 	// NoRelay keeps the server from relaying a secret tunnel's links: the
 	// visitor and the provider must reach each other directly.
-	NoRelay      bool `json:",omitempty"`
+	NoRelay bool `json:",omitempty"`
+
+	// Link settings belong to server-managed client links.
+	LinkClientID   int    `json:",omitempty"`
+	LinkTargetPort int    `json:",omitempty"`
+	LinkProtocol   string `json:",omitempty"`
+	LinkMode       string `json:",omitempty"`
+
 	Target       *Target
 	Routes       *RouteSet `json:"-"`
 	UserAuth     *MultiAccount
@@ -948,6 +955,8 @@ func (t *Tunnel) Clone() *Tunnel {
 		HealthConfig: t.HealthConfig,
 		LaunchForm:   t.LaunchForm,
 	}
+	c.LinkClientID, c.LinkTargetPort = t.LinkClientID, t.LinkTargetPort
+	c.LinkProtocol, c.LinkMode = t.LinkProtocol, t.LinkMode
 	c.CopySourceLists(&t.SourceLists)
 	flow := t.Flow
 	t.RUnlock()
