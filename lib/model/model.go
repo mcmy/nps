@@ -722,7 +722,8 @@ func (s *Client) EnsureWebPassword() {
 type Tunnel struct {
 	// hostRoute is the domain of the host entry a tunnel built by
 	// NewTunnelByHost serves; see LogRoute.
-	hostRoute string
+	hostRoute     string
+	hostRateScope uint64
 
 	RateLimits
 	MaxConn      int // concurrent connections; zero means unlimited
@@ -890,21 +891,22 @@ func NewTunnelByHost(host *Host, port int) *Tunnel {
 	host.RLock()
 	hv := host.viewLocked()
 	t := &Tunnel{
-		RateLimits:   host.shared(),
-		ServerIp:     "0.0.0.0",
-		Port:         port,
-		Mode:         "tcp",
-		Status:       !host.IsClose,
-		RunStatus:    !host.IsClose,
-		Client:       host.Client,
-		Flow:         host.Flow,
-		NoStore:      true,
-		Target:       hv.Target,
-		Routes:       host.Routes,
-		Compress:     host.Compress,
-		UserAuth:     host.UserAuth,
-		MultiAccount: hv.MultiAccount,
-		hostRoute:    host.Host,
+		RateLimits:    host.shared(),
+		ServerIp:      "0.0.0.0",
+		Port:          port,
+		Mode:          "tcp",
+		Status:        !host.IsClose,
+		RunStatus:     !host.IsClose,
+		Client:        host.Client,
+		Flow:          host.Flow,
+		NoStore:       true,
+		Target:        hv.Target,
+		Routes:        host.Routes,
+		Compress:      host.Compress,
+		UserAuth:      host.UserAuth,
+		MultiAccount:  hv.MultiAccount,
+		hostRoute:     host.Host,
+		hostRateScope: HostIngressScope(host.Id),
 	}
 	t.CopySourceLists(&host.SourceLists)
 	host.RUnlock()

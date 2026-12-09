@@ -247,6 +247,7 @@ func (s *BaseServer) openLink(c *conn.Conn, client *model.Client, addr, tp strin
 	override := model.CompressDefault
 	if task != nil {
 		taskID, override = task.Id, task.Compress
+		link.Option.IngressScope = task.IngressScope()
 	}
 	link.Option.Compress = model.ResolveCompress(client, override)
 	target, err := s.Bridge.Session(client.Id).OpenLink(link, taskID)

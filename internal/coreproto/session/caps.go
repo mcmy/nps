@@ -9,7 +9,7 @@ import (
 // serverCaps and clientCaps are what Hello advertises (§2.3).
 var (
 	serverCaps = []uint64{wire.CapLink}
-	clientCaps = []uint64{wire.CapLink, wire.CapHealth, wire.CapShaping}
+	clientCaps = []uint64{wire.CapLink, wire.CapHealth, wire.CapShaping, wire.CapIngress}
 )
 
 func serverHello() []byte {

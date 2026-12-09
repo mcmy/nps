@@ -88,6 +88,7 @@ func (s *TunnelModeServer) dialSocks5Packet(_ context.Context, req *socks5.Reque
 	)
 	link.Option.Timeout = socks5UDPIdleTimeout
 	link.Option.Node = task.Route().Node
+	link.Option.IngressScope = task.IngressScope()
 
 	target, err := s.Bridge.Session(task.Client.Id).OpenLink(link, task.Id)
 	if err != nil {

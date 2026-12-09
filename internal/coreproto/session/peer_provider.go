@@ -14,6 +14,7 @@ import (
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/djylb/nps/lib/acl"
+	"github.com/djylb/nps/lib/rate"
 	"github.com/zmuxio/zmux-go"
 	zcarrier "github.com/zmuxio/zmux-go/carrier"
 	"github.com/zmuxio/zmux-go/seal"
@@ -67,6 +68,36 @@ func nestedMode(info zmux.RecordPolicyInput) zmux.RecordMode {
 func relayPipe(p zmux.PipeIO) zmux.PipeIO {
 	p.W = &relayWriter{w: p.W}
 	return p
+}
+
+func producerPipe(p zmux.PipeIO, b relayProducer, release func()) zmux.PipeIO {
+	p = relayPipe(p)
+	if b[0] == nil {
+		release()
+		return p
+	}
+	w := p.W.(*relayWriter)
+	p.W = &relayProducerWriter{relayWriter: w, paced: rate.ProducerWriter(w, b[:]...), release: sync.OnceFunc(release)}
+	return p
+}
+
+type relayProducerWriter struct {
+	*relayWriter
+	paced   io.WriteCloser
+	release func()
+}
+
+func (w *relayProducerWriter) Write(b []byte) (int, error) { return w.paced.Write(b) }
+func (w *relayProducerWriter) WriteBuffers(b [][]byte) (int, error) {
+	return zcarrier.WriteFlat(w.paced, b)
+}
+func (w *relayProducerWriter) Close() error {
+	defer w.release()
+	return w.paced.Close()
+}
+func (w *relayProducerWriter) Abort(err error) {
+	w.relayWriter.Abort(err)
+	_ = w.Close()
 }
 
 type relayWriter struct{ w io.WriteCloser }
@@ -297,7 +328,7 @@ func (p *providerLink) serveNested(st *zmux.Stream, zc *zmux.Conn) {
 		failLink(lc, o.WantReply, wire.CodeUnsupported)
 		return
 	}
-	serveExitLink(p.ctx, p.exit, zc, p.s.d.limits, lc, &o)
+	serveExitLink(p.ctx, p.exit, zc, p.s.d.limits, lc, &o, relayProducer{})
 }
 
 // servePipe takes a relay PIPE of the link.
@@ -313,7 +344,8 @@ func (s *clientSession) servePipe(st *zmux.Stream, lc *linkConn, fields []byte) 
 		return
 	}
 	pipe := zmux.StreamPipe(st)
-	_ = p.zl.HandlePipe(p.pctx, relayPipe(pipe), zmux.PipeHint{})
+	budgets, release := s.producer(p.pctx, o.IngressScope, 1, false)
+	_ = p.zl.HandlePipe(p.pctx, producerPipe(pipe, budgets, release), zmux.PipeHint{})
 }
 
 // servePunch runs a PUNCH of the link and takes the direct path it makes.

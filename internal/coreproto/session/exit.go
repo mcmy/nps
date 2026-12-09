@@ -12,6 +12,7 @@ import (
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/djylb/nps/lib/acl"
 	"github.com/djylb/nps/lib/logevent"
+	"github.com/djylb/nps/lib/rate"
 	"github.com/zmuxio/zmux-go"
 )
 
@@ -131,7 +132,9 @@ func (s *clientSession) serveLink(ctx context.Context, lc *linkConn, o *wire.Str
 	if ok {
 		exit = observedExit{Exit: exit, observer: observer}
 	}
-	serveExitLink(ctx, exit, s.zc, s.d.limits, lc, o)
+	budgets, release := s.producer(ctx, o.IngressScope, 1, false)
+	defer release()
+	serveExitLink(ctx, exit, s.zc, s.d.limits, lc, o, budgets)
 }
 
 // observedExit tells the session's health checks how the dials of its links
@@ -148,7 +151,7 @@ func (e observedExit) Dial(ctx context.Context, network, target string) (net.Con
 }
 
 // serveExitLink is the exit's work on one stream of zc, outer or nested.
-func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits CompressLimits, lc *linkConn, o *wire.StreamOpen) {
+func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits CompressLimits, lc *linkConn, o *wire.StreamOpen, producer relayProducer) {
 	network := coreapi.NetworkTCP
 	if o.Op == wire.OpUDP {
 		network = coreapi.NetworkUDP
@@ -166,6 +169,7 @@ func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits
 			return
 		}
 		c, _ := wrapLink(lc, *o, zc, limits)
+		producer.packets(c)
 		exit.ServeUDP5(ctx, c)
 		_ = c.Close()
 		return
@@ -193,7 +197,13 @@ func serveExitLink(ctx context.Context, exit coreapi.Exit, zc *zmux.Conn, limits
 	}
 	var end = c
 	if o.Op == wire.OpUDP {
+		producer.packets(c)
 		end = netx.NewFramedConn(c, netx.WithFramedDatagrams())
+	} else {
+		end = producer.stream(c, true)
+		if producer[0] != nil {
+			target = rate.ProducerReader(target, producer[:]...)
+		}
 	}
 	_, _, _ = netx.Relay(ctx, end, target, netx.WithRelayHalfClose())
 }

@@ -125,8 +125,13 @@ func (s *Bridge) coreResolveLink(client int, r coreapi.LinkResolve) (*coreapi.Li
 	}
 	id := t.Id
 	return &coreapi.LinkGrant{
-		Tunnel:     t.Id,
-		Provider:   t.Client.Id,
+		Tunnel:       t.Id,
+		Provider:     t.Client.Id,
+		IngressScope: t.IngressScope(),
+		Ingress: func() (int64, int64, int64) {
+			up, down := t.ConfiguredRateBytes()
+			return up, down, t.Client.Rate.Limit()
+		},
 		ServerExit: exit,
 		Policy:     linkPolicyOf(p),
 		Valid: func() bool {

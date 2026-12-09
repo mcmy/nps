@@ -200,6 +200,9 @@ func (a *Acceptor) dropLink(l *peerLink) {
 	}
 	a.linkMu.Unlock()
 	a.endUsage(l.id)
+	if l.grant.Ingress != nil {
+		a.kickIngress(l.visitor)
+	}
 }
 
 func (a *Acceptor) linkOf(id uint64) *peerLink {
@@ -354,6 +357,7 @@ func (s *serverSession) serveLinkOpen(ctx context.Context, lc *linkConn, fields 
 		// and opens no PIPE.
 		reply.NoRelay, reply.ConnMode = true, wire.ConnDirect
 	}
+	s.linkIngress(l, reply)
 	_ = lc.SetWriteDeadline(time.Now().Add(linkOpenTimeout))
 	if _, err := lc.Write(wire.AppendReply(nil, wire.CodeOK, "", wire.AppendLinkReply(reply))); err != nil || !o.RelayWatch {
 		_ = lc.Close() // one question, one answer: the visitor's side holds nothing
@@ -361,6 +365,15 @@ func (s *serverSession) serveLinkOpen(ctx context.Context, lc *linkConn, fields 
 	}
 	_ = lc.SetWriteDeadline(time.Time{})
 	s.watchRelay(lc, l, noRelay)
+}
+
+func (s *serverSession) linkIngress(l *peerLink, reply *wire.LinkReply) {
+	if l.grant.Ingress == nil || !s.t.hello.HasCap(wire.CapIngress) {
+		return
+	}
+	reply.IngressScope = l.grant.IngressScope
+	reply.IngressClient = peerClientScope(l.grant.Provider)
+	s.kick()
 }
 
 // watchRelay keeps a visitor's LINK stream that asked for it and sends a
@@ -421,6 +434,7 @@ func (s *serverSession) holdExitLink(lc *linkConn, l *peerLink) {
 	}
 	defer s.a.dropLink(l)
 	r := wire.LinkReply{LinkID: l.id, ServerExit: true}
+	s.linkIngress(l, &r)
 	if _, err := lc.Write(wire.AppendReply(nil, wire.CodeOK, "", wire.AppendLinkReply(&r))); err != nil {
 		l.end(wire.CodeInternal)
 		return
@@ -589,7 +603,11 @@ func (s *serverSession) servePath(ctx context.Context, lc *linkConn, op wire.Op,
 	if !p.add(end) {
 		return
 	}
-	info, _ := wire.AppendPathOpen(&wire.PathOpen{Op: op, LinkID: l.id, Background: o.Background})
+	path := wire.PathOpen{Op: op, LinkID: l.id, Background: o.Background}
+	if op == wire.OpPipe && l.provider.t.hello.HasCap(wire.CapIngress) {
+		path.IngressScope = l.grant.IngressScope
+	}
+	info, _ := wire.AppendPathOpen(&path)
 	if op == wire.OpPipe && l.provider.zc.ConnectionState().PeerIsZmux {
 		_ = st.SetPipeCarrier()
 	}

@@ -57,6 +57,31 @@ func limitBytes(k int) int64 {
 	return int64(k) * 1024
 }
 
+// ConfiguredRateBytes returns the directional rate ceilings in bytes/s.
+func (r *RateLimits) ConfiguredRateBytes() (up, down int64) {
+	r.rateMu.Lock()
+	defer r.rateMu.Unlock()
+	return limitBytes(r.UploadLimit), limitBytes(r.DownloadLimit)
+}
+
+// IngressScope identifies the tunnel or its source host in NPC's rate config.
+func (t *Tunnel) IngressScope() uint64 {
+	if t.hostRateScope != 0 {
+		return t.hostRateScope
+	}
+	if t.Id <= 0 {
+		return 1
+	}
+	return uint64(t.Id) << 1
+}
+
+func HostIngressScope(id int) uint64 {
+	if id <= 0 {
+		return 1
+	}
+	return uint64(id)<<1 | 1
+}
+
 // RateLimiter returns the shared buckets, initializing loaded configuration lazily.
 func (r *RateLimits) RateLimiter() *rate.Directional {
 	r.rateMu.Lock()

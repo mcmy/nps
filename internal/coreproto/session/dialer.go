@@ -588,6 +588,7 @@ type clientSession struct {
 	provided     map[uint64]*providerLink // links this client provides, by id; under mu
 	zc           *zmux.Conn
 	plan         *shapingPlan // the bundle in use; under mu
+	ingress      producerPolicy
 	done         chan struct{}
 	wg           *sync.WaitGroup                 // pipeKeeper.manage
 	keep         *pipeKeeper                     // keeps the pipes up; nil for none
@@ -734,6 +735,8 @@ func (s *clientSession) apply(seq uint64, snap wire.Snapshot) {
 	s.applySessionOptions(snap.Session)
 	s.applyHealth(snap.Health)
 	s.applyShaping(snap.Shaping)
+	s.ingress.apply(snap.Ingress)
+	s.ingress.prune()
 	if snap.HasSchedulerUp {
 		s.zc.SetScheduler(schedulerNamed(connprofile.Schedulers[snap.SchedulerUp]))
 	}
