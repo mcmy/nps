@@ -71,6 +71,22 @@ func TestPacketAdmissionOversizeAndLiveChange(t *testing.T) {
 	}
 }
 
+func TestCombinedPacketAdmissionLeavesRoomForAdjacentSmallPacket(t *testing.T) {
+	entry := &Directional{}
+	entry.SetCombinedLimits(0, 0, 1024)
+	allow := VisitorPacketAdmission(nil, entry)
+	if !allow.Allow(1200) || !allow.Allow(32) {
+		t.Fatal("a standard-sized packet blocked the adjacent small packet")
+	}
+	if !allow.Allow(1200) || allow.Allow(32) {
+		t.Fatal("admission must still leave debt when a packet exceeds the available burst")
+	}
+	entry.SetCombinedLimits(0, 0, 0)
+	if !allow.Allow(32) {
+		t.Fatal("clearing the combined rate must clear its admission debt")
+	}
+}
+
 func TestVisitorPacketConnDropsOverLimit(t *testing.T) {
 	r := NewRate(1000)
 	r.Start()

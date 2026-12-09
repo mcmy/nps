@@ -22,15 +22,21 @@ type packetGate struct {
 }
 
 type packetGeneration struct {
-	bps  int64
-	debt atomic.Int64
+	bps   int64
+	burst int64
+	debt  atomic.Int64
 }
 
 func (g *packetGate) reset(bps int64) {
+	g.resetWithMinBurst(bps, 0)
+}
+
+func (g *packetGate) resetWithMinBurst(bps, minBurstBytes int64) {
 	var next *packetGeneration
 	if bps > 0 {
-		next = &packetGeneration{bps: bps}
-		next.debt.Store(time.Since(packetClock).Nanoseconds() - packetBurst)
+		burst := max(packetBurst, minBurstBytes*int64(time.Second)/bps)
+		next = &packetGeneration{bps: bps, burst: burst}
+		next.debt.Store(time.Since(packetClock).Nanoseconds() - burst)
 	}
 	g.current.Store(next)
 }
@@ -79,7 +85,7 @@ func (a PacketAdmission) Admit(n int) (time.Time, bool) {
 				}
 				return time.Time{}, false
 			}
-			if g.debt.CompareAndSwap(old, max(old, now-packetBurst)+cost) {
+			if g.debt.CompareAndSwap(old, max(old, now-g.burst)+cost) {
 				paid[i], costs[i] = g, cost
 				break
 			}

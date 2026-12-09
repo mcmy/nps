@@ -49,7 +49,10 @@ func (d *Directional) setLimitsLocked(g *byterate.Group, upload, download, combi
 	}
 	if d.combined.Limit() != max(combined, 0) {
 		d.combined.Reset(combined)
-		d.combinedPackets.reset(combined)
+		// Leave room for ordinary MTU-sized bursts even at low rates. A
+		// full-sized packet can otherwise consume the whole 20 ms ingress
+		// allowance and block a small packet that arrives right after it.
+		d.combinedPackets.resetWithMinBurst(combined, 1500)
 	}
 	if wasUpload != (upload > 0) || wasDownload != (download > 0) || wasCombined != (combined > 0) {
 		d.applyLimits(g)
