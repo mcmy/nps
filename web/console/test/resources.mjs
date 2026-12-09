@@ -254,6 +254,14 @@ export async function verifyLegacy(browser, panel, { clientID, asset }) {
   const linkForm = page.locator('form.resource-form');
   assert.equal(await linkForm.locator('select[name=type]').inputValue(), 'clientlink');
   await linkForm.locator('button:has([langtag=word-expandadvanced])').click();
+  const limitLabel = linkForm.locator('[langtag=word-clientlink-rate]');
+  for (const [lang, label] of [
+    ['en-US', 'Combined relay rate limit (KiB/s)'], ['zh-CN', '中转双向合计上限（KiB/s）'],
+  ]) {
+    await page.locator('#languagemenu').click();
+    await page.locator(`#languagemenu + ul li[lang=${lang}] a`).click();
+    await limitLabel.filter({ hasText: label }).waitFor();
+  }
   await linkForm.locator('input[name=link_rate_limit]').fill('384');
   const linkEdit = page.waitForResponse(response => response.url().endsWith('/index/edit') && response.request().method() === 'POST');
   await linkForm.locator('button.btn-success').click();
