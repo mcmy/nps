@@ -68,7 +68,13 @@ func (s *Server) ReplaceTunnel(previous, proposed *model.Tunnel, commit func() e
 	conflict := listenerConflict(tcp, udp, err)
 	if addresses, ok := bound.(interface{ AllListenAddrs() []net.Addr }); ok && !conflict {
 		for _, addr := range addresses.AllListenAddrs() {
-			if listenerConflict(addr, addr, err) {
+			var overlaps bool
+			if strings.HasPrefix(addr.Network(), "udp") {
+				overlaps = listenerConflict(nil, addr, err)
+			} else {
+				overlaps = listenerConflict(addr, nil, err)
+			}
+			if overlaps {
 				conflict = true
 				break
 			}

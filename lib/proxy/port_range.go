@@ -34,6 +34,9 @@ func NewPortRange(b NetBridge, parent *model.Tunnel, mappings []model.PortMappin
 }
 
 func (r *PortRange) PrepareBind() error {
+	if len(r.children) == 0 {
+		return errors.New("port range has no listeners")
+	}
 	for _, child := range r.children {
 		if err := child.PrepareBind(); err != nil {
 			_ = r.Close()
@@ -44,6 +47,9 @@ func (r *PortRange) PrepareBind() error {
 }
 
 func (r *PortRange) Bind() error {
+	if len(r.children) == 0 {
+		return errors.New("port range has no listeners")
+	}
 	r.bindOnce.Do(func() {
 		for i, child := range r.children {
 			// Preparation precedes persistence. Attach the accepted parent's
@@ -59,7 +65,12 @@ func (r *PortRange) Bind() error {
 	return r.bindErr
 }
 
-func (r *PortRange) ListenAddrs() (net.Addr, net.Addr) { return r.children[0].ListenAddrs() }
+func (r *PortRange) ListenAddrs() (net.Addr, net.Addr) {
+	if len(r.children) == 0 {
+		return nil, nil
+	}
+	return r.children[0].ListenAddrs()
+}
 
 func (r *PortRange) AllListenAddrs() []net.Addr {
 	var out []net.Addr

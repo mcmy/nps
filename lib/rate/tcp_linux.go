@@ -5,12 +5,11 @@ import (
 	"errors"
 	"net"
 	"sync"
-
-	"github.com/djylb/byterate"
-	"github.com/djylb/netx"
 	"syscall"
 	"time"
 
+	"github.com/djylb/byterate"
+	"github.com/djylb/netx"
 	"golang.org/x/sys/unix"
 )
 
@@ -75,6 +74,7 @@ func (w *receiveWindow) tune(fd uintptr, limit int64) {
 				return
 			}
 		}
+		size = min(size, w.original)
 	}
 	if size != current && unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_WINDOW_CLAMP, size) != nil {
 		return
