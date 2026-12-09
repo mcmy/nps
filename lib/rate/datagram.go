@@ -151,14 +151,29 @@ func (c *visitorIngress) ReadFrom(p []byte) (int, net.Addr, error) {
 // the transmitted packet as a whole.
 func DatagramFlows(client *Rate, entry *Directional, uploadPayload func(int64) int64) (upload, download *netx.RelayFlow) {
 	g := connectionGroup(client, []*Directional{entry})
-	return datagramFlow(g.Writes(), uploadPayload), datagramFlow(g.Reads(), nil)
+	return datagramFlow(g, true, uploadPayload), datagramFlow(g, false, nil)
 }
 
-func datagramFlow(limit byterate.Limiter, payload func(int64) int64) *netx.RelayFlow {
+func datagramFlow(group *byterate.Group, upload bool, payload func(int64) int64) *netx.RelayFlow {
+	limit := group.Reads()
+	if upload {
+		limit = group.Writes()
+	}
 	return &netx.RelayFlow{
 		Wait: func(ctx context.Context, size int64) (int64, error) {
-			_, err := limit.Ready(ctx, 1)
-			return size, err
+			for g := group; g != nil; g = g.Parent() {
+				read, write := g.Limiters()
+				active := read
+				if upload {
+					active = write
+				}
+				if active != nil {
+					_, err := limit.Ready(ctx, 1)
+					return size, err
+				}
+			}
+			// The accounting hierarchy still charges every forwarded packet.
+			return size, ctx.Err()
 		},
 		Done: func(size int64) error {
 			if payload != nil {
