@@ -7,6 +7,7 @@ import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import { Drawer } from './Overlay';
 import { useLaunchContext } from './ResourceEditor';
+import SinglePicker from './SinglePicker';
 
 type Notify = (message: string, type?: 'success' | 'error') => void;
 
@@ -179,9 +180,8 @@ function LaunchForm({ core, data, save, notify }: {
 }
 
 function Select({ label, name, value, choices, labels = {}, change }: { label: string; name?: string; value: string; choices: string[]; labels?: Record<string, string>; change: (value: string) => void }) {
-  return <label className="field">{label}<select name={name} value={value} onChange={event => change(event.target.value)}>
-    {(choices.includes(value) ? choices : [...choices, value]).map(choice => <option key={choice} value={choice}>{labels[choice] || choice || '\u2014'}</option>)}
-  </select></label>;
+  return <SinglePicker field label={label} name={name} value={value} onChange={change}
+    options={(choices.includes(value) ? choices : [...choices, value]).map(choice => ({ value: choice, label: labels[choice] || choice || '—' }))} />;
 }
 
 function OrderedChoices({ label, options, selected, onChange }: { label: string; options: string[]; selected: string[]; onChange: (values: string) => void }) {

@@ -4,6 +4,7 @@ import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord } from '../lib/types';
 import { Drawer } from './Overlay';
 import { RouteWarnings } from './RouteFields';
+import SinglePicker from './SinglePicker';
 
 const outcomes: Record<string, string> = {
   won: '命中', no_match: '路径不匹配', invalid: '规则无效', lost_to_exact: '精确路径优先',
@@ -62,7 +63,8 @@ export default function HostRoutes({ actions, hostname, clientID, scheme: siteSc
   ];
   return <Drawer title={t('路由命中测试')} busy={busy} onClose={onClose} footer={<button className="btn" disabled={busy} onClick={onClose}>{t('关闭')}</button>}>
     <form onSubmit={search} className="form-grid route-match-form">
-      <label className="field">{t('协议')}<select value={scheme} onChange={event => setScheme(event.target.value)}><option>https</option><option>http</option></select></label>
+      <SinglePicker field label={t('协议')} value={scheme} onChange={setScheme}
+        options={['https', 'http'].map(value => ({ value, label: value }))} />
       <label className="field">{t('域名')}<input name="host" value={host} onChange={event => setHost(event.target.value)} required /></label>
       <label className="field">{t('路径')}<input name="path" value={path} onChange={event => setPath(event.target.value)} /></label>
       <button className="btn primary" type="submit" disabled={busy}>{t(busy ? '处理中…' : '测试')}</button>

@@ -1,3 +1,4 @@
+import { KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
@@ -8,6 +9,8 @@ import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import RouteFields, { RoutePreview } from './RouteFields';
 import { Drawer } from './Overlay';
+import ClientPicker from './ClientPicker';
+import SinglePicker from './SinglePicker';
 
 export type ResourceTool = { kind: 'create' | 'edit' | 'launch' | 'routes'; id?: number; mode?: string; clientID?: string; host?: string; scheme?: string; location?: string };
 
@@ -25,9 +28,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const { t } = useI18n();
   const formID = useId();
   const [values, setValues] = useState<Record<string, string> | null>(null);
-  const [clients, setClients] = useState<AnyRecord[]>([]);
   const [currentClient, setCurrentClient] = useState<AnyRecord>();
-  const [clientSearch, setClientSearch] = useState('');
   const [expiry, setExpiry] = useState({ local: '', instant: '' });
   const [busy, setBusy] = useState(false);
   const [group, setGroup] = useState('基础');
@@ -70,19 +71,6 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
 
   const set = (key: string, value: string) => setValues(previous => ({ ...previous, [key]: value }));
   const selectedID = values?.client_id;
-  useEffect(() => {
-    if (resource === 'clients' || selectedID === undefined) return;
-    let alive = true;
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await actionRequest(actions, 'clients', 'list', {}, { offset: 0, limit: 30, search: clientSearch.trim() });
-        if (!alive) return;
-        setClients(result.rows || []);
-        if (!selectedID && !clientSearch && result.total === 1) set('client_id', String(result.rows[0].Id));
-      } catch (error) { if (alive) notify((error as Error).message, 'error'); }
-    }, clientSearch ? 250 : 0);
-    return () => { alive = false; window.clearTimeout(timer); };
-  }, [actions, clientSearch, notify, resource, selectedID]);
 
   const previewHost = useCallback((id = editing ? tool.id : undefined) => {
     if (!values) return Promise.resolve(null);
@@ -187,9 +175,6 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
 
   const close = () => { if (savedID) onSaved(); else onClose(); };
   const moves = Math.max(0, ...(preview?.warnings || []).filter((warning: AnyRecord) => warning.loses).map((warning: AnyRecord) => Number(warning.moves || 0)));
-  const visibleClients = clients.some(client => String(client.Id) === selectedID) || !selectedID ? clients : [
-    currentClient || { Id: selectedID }, ...clients,
-  ];
   const groups = new Map<string, Field[]>();
   for (const field of fields) {
     if (resource === 'hosts' && ['location', 'path_rewrite', 'https_just_proxy', 'tls_offload', 'auto_ssl'].includes(field.key)) continue;
@@ -230,11 +215,28 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         })}
       </div>
     </div>;
-    const label = name === 'target' && values?.type === 'secret' ? '默认目标地址' : field.label;
-    return <label key={name} className={`field ${field.area ? 'full' : ''}`}>{t(label)}
-      {options ? <select name={name} value={fixedLocal ? '1' : value} disabled={fixedLocal} onChange={event => set(name, event.target.value)}>
-        {options.map(option => <option value={option} key={option}>{t(fieldOptionLabel(field, option))}</option>)}
-      </select> : field.area ? <textarea name={name} value={value} rows={3} onChange={event => set(name, event.target.value)}
+    const label = t(name === 'target' && values?.type === 'secret' ? '默认目标地址' : field.label);
+    if (options) return <SinglePicker key={name} field name={name} label={label} value={fixedLocal ? '1' : value}
+      options={options.map(option => ({ value: option, label: t(fieldOptionLabel(field, option)) }))}
+      disabled={fixedLocal} onChange={next => set(name, next)} />;
+    const fieldID = formID + '-' + name;
+    if (name === 'register_key') return <div key={name} className="field key-field">
+      <label htmlFor={fieldID}>{label}</label>
+      <div className="key-input">
+        <input id={fieldID} name={name} value={value} onChange={event => set(name, event.target.value)} />
+        <button type="button" className="icon-btn" aria-label={t('生成密钥')} onClick={() =>
+          set(name, Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''))}>
+          <KeyRound aria-hidden="true" /><span className="key-hint" aria-hidden="true">{t('生成密钥')}</span>
+        </button>
+      </div>
+      {value && <div className="row-actions">
+        <a className="btn" href={registrationURL} target="_blank" rel="noreferrer">{t('登记链接')}</a>
+        <button className="btn" type="button" onClick={() => void copyText(new URL(registrationURL, location.href).href)
+          .then(() => notify(t('已复制'))).catch(error => notify(t(error.message), 'error'))}>{t('复制登记链接')}</button>
+      </div>}
+    </div>;
+    return <label key={name} className={`field ${field.area ? 'full' : ''}`}>{label}
+      {field.area ? <textarea name={name} value={value} rows={3} onChange={event => set(name, event.target.value)}
         onDragOver={['cert_file', 'key_file'].includes(name) ? event => event.preventDefault() : undefined}
         onDrop={['cert_file', 'key_file'].includes(name) ? event => {
           const file = event.dataTransfer.files[0];
@@ -245,12 +247,6 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         : <input name={name} required={field.required} value={value} type={field.secret ? 'password' : field.numeric ? 'number' : name === 'time_limit' ? 'datetime-local' : 'text'}
           step={name === 'time_limit' ? 1 : undefined}
           onChange={event => set(name, event.target.value)} />}
-      {name === 'register_key' && <div className="row-actions">
-        <button type="button" className="btn" onClick={() => set(name, Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''))}>{t('生成密钥')}</button>
-        {value && <><a className="btn" href={registrationURL} target="_blank" rel="noreferrer">{t('登记链接')}</a>
-          <button className="btn" type="button" onClick={() => void copyText(new URL(registrationURL, location.href).href)
-            .then(() => notify(t('已复制'))).catch(error => notify(t(error.message), 'error'))}>{t('复制登记链接')}</button></>}
-      </div>}
     </label>;
   };
 
@@ -286,26 +282,15 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       {groupNames.map((name, index) => <div className="tab-panel" role="tabpanel" id={`${formID}-panel-${index}`}
         aria-labelledby={`${formID}-tab-${index}`} key={name} hidden={activeGroup !== name} data-editor-group={name}>
         <div className="form-grid">
-      {name === '基础' && resource !== 'clients' && <><label className="field">{t('搜索客户端')}<input type="search" value={clientSearch} onChange={event => setClientSearch(event.target.value)} /></label>
-        <label className="field">{t('客户端 ID')}
-        <select name="client_id" value={values.client_id} required onChange={event => {
-          setCurrentClient(visibleClients.find(client => String(client.Id) === event.target.value));
-          set('client_id', event.target.value);
-        }}>
-          <option value="">{t('请选择客户端')}</option>
-          {visibleClients.map(client => <option value={client.Id} key={client.Id}>{client.Id} · {client.Remark || client.WebUserName}</option>)}
-        </select>
-      </label></>}
+          {name === '基础' && resource !== 'clients' && <ClientPicker field actions={actions} value={values.client_id}
+            initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
           {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
-          {name === 'TLS' && tls && <label className="field">{t('HTTPS 模式')}<select name="https_mode" value={values.https_mode} onChange={event => set('https_mode', event.target.value)}>
-            <option value="proxy">{t('HTTPS 反向代理')}</option><option value="offload">{t('TLS 卸载')}</option><option value="passthrough">{t('TLS 透传')}</option>
-          </select></label>}
-          {name === 'TLS' && certificate && <label className="field">{t('证书来源')}<select name="cert_mode" value={values.cert_mode} onChange={event => {
-            const mode = event.target.value;
-            setValues(previous => ({ ...previous, cert_mode: mode, ...(mode === 'upload' ? {} : { cert_file: '', key_file: '' }) }));
-          }}>
-            <option value="default">{t('默认服务器证书')}</option><option value="auto">{t('自动申请证书')}</option><option value="upload">{t('自定义证书')}</option>
-          </select></label>}
+          {name === 'TLS' && tls && <SinglePicker field name="https_mode" label={t('HTTPS 模式')} value={values.https_mode}
+            options={[{ value: 'proxy', label: t('HTTPS 反向代理') }, { value: 'offload', label: t('TLS 卸载') }, { value: 'passthrough', label: t('TLS 透传') }]}
+            onChange={mode => set('https_mode', mode)} />}
+          {name === 'TLS' && certificate && <SinglePicker field name="cert_mode" label={t('证书来源')} value={values.cert_mode}
+            options={[{ value: 'default', label: t('默认服务器证书') }, { value: 'auto', label: t('自动申请证书') }, { value: 'upload', label: t('自定义证书') }]}
+            onChange={mode => setValues(previous => ({ ...previous, cert_mode: mode, ...(mode === 'upload' ? {} : { cert_file: '', key_file: '' }) }))} />}
           {groups.get(name)?.map(renderField)}
         </div>
       {name === '请求处理' && <section className="route-preview-section">

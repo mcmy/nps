@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import type { AnyRecord } from '../lib/types';
+import SinglePicker from './SinglePicker';
 
 const modes: Record<string, string> = {
   raw: '原始规则', site: '整个站点', prefix: '路径前缀', strong: '优先前缀',
@@ -83,20 +84,21 @@ export default function RouteFields({ location, rewrite, preview, change }: {
     }
   }
   return <>
-    <label className="field">{t('匹配方式')}<select value={mode} onChange={event => {
-      const next = event.target.value;
+    <SinglePicker field label={t('匹配方式')} value={mode}
+      options={Object.entries(modes).map(([value, label]) => ({ value, label: t(label) }))} onChange={next => {
       const nextPath = routeInput(location).path;
       setMatchInput({ mode: next, path: nextPath });
       change('location', compose(next, nextPath));
-    }}>{Object.entries(modes).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select></label>
+    }} />
     {mode === 'raw' ? <label className="field">{t('规则')}<input name="location" value={location} onChange={event => change('location', event.target.value)} /></label>
       : mode !== 'site' && <label className="field">{t('匹配路径')}<input required value={path} onChange={event => {
         setMatchInput({ mode, path: event.target.value }); change('location', compose(mode, event.target.value));
       }} /></label>}
-    <label className="field">{t('路径改写')}<select value={rewriteMode} onChange={event => {
-      setRewriteState({ mode: event.target.value, replacement });
-      change('path_rewrite', composeRewrite(event.target.value, replacement));
-    }}>{allowedRewrite.map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select></label>
+    <SinglePicker field label={t('路径改写')} value={rewriteMode}
+      options={allowedRewrite.map(([value, label]) => ({ value, label: t(label) }))} onChange={next => {
+        setRewriteState({ mode: next, replacement });
+        change('path_rewrite', composeRewrite(next, replacement));
+      }} />
     {rewriteMode === 'raw' ? <>
       <label className="field">{t('改写模板')}<input ref={template} name="path_rewrite" value={rewrite} onChange={event => change('path_rewrite', event.target.value)} /></label>
       <div className="row-actions form-span route-variables">{variables.map(([token, value]) => <button className="btn" type="button" key={token} onClick={() => {

@@ -6,6 +6,7 @@ import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import { ConfirmDialog } from './Overlay';
+import SinglePicker from './SinglePicker';
 
 type Notify = (message: string, type?: 'success' | 'error') => void;
 type ActionProps = { discovery: Discovery; actions: Map<string, ActionEntry>; notify: Notify };
@@ -82,9 +83,9 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
     }}>
       <h2>{t('访问控制和配额')}</h2>
       <div className="form-grid">
-        <label className="field">{t('名单优先级')}<select name="globalIpListPriority" value={data.globalIpListPriority || 0} onChange={event => change('globalIpListPriority', event.target.value)}>
-          <option value="0">{t('黑名单优先')}</option><option value="1">{t('白名单优先')}</option>
-        </select></label>
+        <SinglePicker field name="globalIpListPriority" label={t('名单优先级')} value={String(data.globalIpListPriority || 0)}
+          options={[{ value: '0', label: t('黑名单优先') }, { value: '1', label: t('白名单优先') }]}
+          onChange={value => change('globalIpListPriority', value)} />
         {['globalMaxConn', 'globalRateLimit'].map((key, i) => <label className="field" key={key}>{t(i ? '速率上限（KB/s）' : '最大连接数')}
           <input name={key} min="0" type="number" value={data[key] || 0} onChange={event => change(key, event.target.value)} />
         </label>)}

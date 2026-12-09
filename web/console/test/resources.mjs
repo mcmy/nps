@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { choose } from './pickers.mjs';
 
 export async function verifyResources(browser, panel) {
   const page = await browser.newPage({ acceptDownloads: true });
@@ -67,7 +68,7 @@ export async function verifyResources(browser, panel) {
   await drawer.waitFor({ state: 'detached' });
   assert(await newButton.evaluate(button => button === document.activeElement));
   await page.locator(`#resource-${client.id}`).getByRole('button', { name: '连接命令' }).click();
-  await page.locator('select[name=run]').selectOption('docker');
+  await choose(page.locator('[data-picker=run]'), 'docker');
   const npc = page.locator('[data-output=one]');
   assert.match(await npc.textContent(), /ghcr\.io\/mcmy\/nps-client /);
   await page.locator('input[name=dockerImage]').fill('registry.example:5000/team/npc:stable');
@@ -122,7 +123,7 @@ export async function verifyResources(browser, panel) {
   }
   const search = page.getByRole('textbox', { name: '搜索客户端', exact: true });
   await search.fill('drawer-page-');
-  await page.getByRole('combobox', { name: '每页' }).selectOption('10');
+  await choose(page.getByRole('button', { name: '每页' }), '10');
   await page.getByRole('button', { name: 'ID', exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll('.resource-clients tbody tr[id^=resource-]').length === 10);
   await page.getByRole('button', { name: '下一页', exact: true }).click();
@@ -151,11 +152,11 @@ export async function verifyResources(browser, panel) {
     url: location.href,
   })), before);
   assert.equal(await page.locator('.pagination strong').textContent(), '2 / 2');
-  assert.equal(await page.getByRole('combobox', { name: '每页' }).inputValue(), '10');
+  assert.equal(await page.getByRole('button', { name: '每页' }).textContent(), '10');
 
   await page.getByRole('button', { name: '隧道', exact: true }).click();
   await page.getByRole('button', { name: '新增', exact: true }).click();
-  await page.locator('select[name=client_id]').selectOption(String(client.id));
+  await choose(page.locator('[data-picker=client_id]'), String(client.id));
   await page.locator('input[name=remark]').fill('browser-tunnel');
   await page.locator('input[name=port]').fill('0');
   await page.getByRole('tab', { name: '路由', exact: true }).click();
@@ -169,11 +170,11 @@ export async function verifyResources(browser, panel) {
   const host = 'console-fixture.example';
   await page.getByRole('button', { name: '域名代理', exact: true }).click();
   await page.getByRole('button', { name: '新增', exact: true }).click();
-  await page.locator('select[name=client_id]').selectOption(String(client.id));
+  await choose(page.locator('[data-picker=client_id]'), String(client.id));
   await page.locator('input[name=host]').fill(host);
   await page.locator('textarea[name=target]').fill('127.0.0.1:80');
   await page.getByRole('tab', { name: '请求处理', exact: true }).click();
-  await page.getByLabel('匹配方式').selectOption('exact');
+  await choose(page.getByRole('dialog').getByRole('button', { name: '匹配方式' }), 'exact');
   await page.getByRole('dialog').getByLabel('匹配路径', { exact: true }).fill('/');
   const preview = page.waitForResponse(response => response.url().endsWith('/index/hostpreview'));
   await page.getByRole('button', { name: '预览路由', exact: true }).click();
@@ -264,15 +265,15 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       assert.deepEqual(options.map(([value]) => value), expected);
       assert(options.filter(([value, label]) => label === value).length === 0);
       await panelBody().locator(`input[name=type][value=${mode}]`).check();
-      await input('client_id').selectOption(String(clientID));
+      await choose(panelBody().locator('[data-picker=client_id]'), String(clientID));
       await input('remark').fill('mode-' + mode);
       if (mode === 'secret') {
         assert.equal(await input('port').count(), 0);
         await group('安全');
         await input('password').fill('fixture-secret-mode');
         await group('路由');
-        await input('target_type').selectOption('udp');
-        await input('no_relay').selectOption('1');
+        await choose(panelBody().locator('[data-picker=target_type]'), 'udp');
+        await choose(panelBody().locator('[data-picker=no_relay]'), '1');
       } else {
         await input('port').fill('0');
         await input('server_ip').fill('127.0.0.1');
@@ -283,30 +284,36 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       const proxy = ['mixProxy', 'httpProxy', 'socks5'].includes(mode);
       if (proxy || mode === 'secret') {
         await group('安全');
-        const acl = await input('dest_acl_mode').locator('option').allTextContents();
+        const aclPicker = panelBody().locator('[data-picker=dest_acl_mode]');
+        await aclPicker.click();
+        const acl = await aclPicker.locator('..').getByRole('option').allTextContents();
         assert.deepEqual(acl, ['禁用', '白名单', '黑名单']);
-        await input('dest_acl_mode').selectOption('1');
+        await choose(panelBody().locator('[data-picker=dest_acl_mode]'), '1');
         await input('dest_acl_rules').fill('127.0.0.1');
       }
       if (mode === 'mixProxy') {
         await group('路由');
-        await input('enable_socks5').selectOption('0');
+        await choose(panelBody().locator('[data-picker=enable_socks5]'), '0');
       }
       if (proxy) {
         await group('安全');
         await input('auth').fill('fixture-user:fixture-password');
       }
       await group('路由');
-      const compression = await input('compress').locator('option').allTextContents();
+      const compressionPicker = panelBody().locator('[data-picker=compress]');
+      await compressionPicker.click();
+      const compression = await compressionPicker.locator('..').getByRole('option').allTextContents();
       assert.deepEqual(compression, ['继承客户端设置', 'Snappy', 'Zstandard', '禁用']);
+      await page.keyboard.press('Escape');
+      assert.equal(await compressionPicker.getAttribute('aria-expanded'), 'false');
       if (mode === 'udp' || mode === 'tcpTrans') {
-        await input('proxy_protocol').selectOption('2');
-        if (mode === 'udp') await input('proxy_protocol_each').selectOption('1');
+        await choose(panelBody().locator('[data-picker=proxy_protocol]'), '2');
+        if (mode === 'udp') await choose(panelBody().locator('[data-picker=proxy_protocol_each]'), '1');
       }
       if (mode === 'tcp') {
         await group('健康检查');
-        await input('health_check').selectOption('1');
-        await input('health_check_type').selectOption('https');
+        await choose(panelBody().locator('[data-picker=health_check]'), '1');
+        await choose(panelBody().locator('[data-picker=health_check_type]'), 'https');
         await input('health_check_path').fill('/live');
       }
       const id = await save('add');
@@ -324,22 +331,22 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       assert.equal(await panelBody().locator('input[name=type]:checked').inputValue(), mode === 'mixProxy' ? 'httpProxy' : mode);
       if (mode === 'secret') {
         await group('路由');
-        await input('no_relay').selectOption('0');
+        await choose(panelBody().locator('[data-picker=no_relay]'), '0');
       }
       if (mode === 'mixProxy') {
         await panelBody().locator('input[name=type][value=mixProxy]').check();
         await group('路由');
         assert.equal(await input('enable_socks5').inputValue(), '0');
-        await input('enable_http').selectOption('0');
-        await input('enable_socks5').selectOption('1');
+        await choose(panelBody().locator('[data-picker=enable_http]'), '0');
+        await choose(panelBody().locator('[data-picker=enable_socks5]'), '1');
       }
       if (proxy || mode === 'secret') {
         await group('安全');
-        await input('dest_acl_mode').selectOption('2');
+        await choose(panelBody().locator('[data-picker=dest_acl_mode]'), '2');
       }
       await group('路由');
       assert.equal(await input('compress').inputValue(), '');
-      await input('compress').selectOption('off');
+      await choose(panelBody().locator('[data-picker=compress]'), 'off');
       await save('edit');
       const edited = await read(id);
       assert.equal(edited.Mode, proxy ? 'mixProxy' : mode);
@@ -347,9 +354,9 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       if (mode === 'secret') assert.equal(edited.NoRelay ?? false, false);
       if (mode === 'mixProxy') assert(edited.Socks5Proxy && !edited.HttpProxy);
       if (proxy || mode === 'secret') assert.equal(edited.DestAclMode, 2);
-      await page.getByRole('combobox', { name: '模式筛选' }).selectOption(mode);
+      await choose(page.getByRole('button', { name: '模式筛选' }), mode);
       await row.waitFor();
-      await page.getByRole('combobox', { name: '模式筛选' }).selectOption('');
+      await choose(page.getByRole('button', { name: '模式筛选' }), '');
     }
     console.log('passed: create, edit and filter every available tunnel mode, configuration labels and saved wire values');
   } finally {

@@ -59,12 +59,12 @@ export default function ColumnPicker({ columns, visible, onChange }: {
     }}>
     <button ref={trigger} id={id + '-button'} type="button" className="btn"
       aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
-      <Columns3 />{t('显示列')}<ChevronDown className="column-chevron" />
+      <Columns3 />{t('显示列')}<ChevronDown className="picker-chevron" />
     </button>
-    <div ref={panel} id={id} className="column-options panel" role="group" aria-labelledby={id + '-button'} hidden={!open}>
+    <div ref={panel} id={id} className="picker-panel column-options panel" role="group" aria-labelledby={id + '-button'} hidden={!open}>
       {columns.map(column => {
         const checked = visible.includes(column.key);
-        return <label key={column.key}>
+        return <label className="picker-option" key={column.key}>
           <input type="checkbox" checked={checked} disabled={checked && visible.length === 1}
             onChange={event => onChange(column.key, event.target.checked)} />
           <span>{t(column.label)}</span>

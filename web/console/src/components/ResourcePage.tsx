@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, Edit3, Eye, Filter, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, Edit3, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
 import { copyText } from '../lib/clipboard';
@@ -6,6 +6,8 @@ import { creatableTunnelModes, proxyMode, tunnelModeOptions, type ResourceSpec }
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery, ResourceList } from '../lib/types';
 import ColumnPicker from './ColumnPicker';
+import ClientPicker from './ClientPicker';
+import SinglePicker from './SinglePicker';
 import HostRoutes from './HostRoutes';
 import LaunchEditor from './LaunchEditor';
 import ResourceEditor, { type ResourceTool } from './ResourceEditor';
@@ -332,17 +334,19 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       </dl>
     </details>}
     <div className="toolbar"><div className="search"><Search /><input ref={searchInput} value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} aria-label={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} /></div>
-      {(spec.resource === 'tunnels' || spec.resource === 'hosts') && <label className="toolbar-filter"><Filter size={14} /><input value={clientFilter} onChange={event => { setClientFilter(event.target.value); setPage(1); }} placeholder={t('客户端 ID')} aria-label={t('客户端 ID')} inputMode="numeric"
-        list={spec.resource === 'hosts' ? 'host-clients' : undefined} /></label>}
-      {spec.resource === 'hosts' && <datalist id="host-clients">{hostClients.map(client => <option key={client.id} value={client.id}>{client.remark}</option>)}</datalist>}
-      {spec.resource === 'tunnels' && <select className="toolbar-select" value={tunnelMode} onChange={event => { setModeFilter(event.target.value); setPage(1); }} aria-label={t('模式筛选')}><option value="">{t('全部模式')}</option>{tunnelModeOptions.map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select>}
+      {(spec.resource === 'tunnels' || spec.resource === 'hosts') && <ClientPicker actions={actions} value={clientFilter}
+        fallback={hostClients.map(client => ({ value: String(client.id), label: client.remark ? `${client.id} · ${client.remark}` : String(client.id) }))}
+        onChange={value => { setClientFilter(value); setPage(1); }} />}
+      {spec.resource === 'tunnels' && <SinglePicker label={t('模式筛选')} value={tunnelMode}
+        options={[{ value: '', label: t('全部模式') }, ...tunnelModeOptions.map(option => ({ value: option.value, label: t(option.label) }))]}
+        onChange={value => { setModeFilter(value); setPage(1); }} />}
       {spec.resource === 'hosts' && <>
-        <select className="toolbar-select" aria-label={t('连接状态')} value={hostOnline} onChange={event => { setHostOnline(event.target.value); setPage(1); }}>
-          <option value="">{t('连接状态')}</option><option value="online">{t('在线')}</option><option value="offline">{t('离线')}</option>
-        </select>
-        <select className="toolbar-select" aria-label={t('启用状态')} value={hostEnabled} onChange={event => { setHostEnabled(event.target.value); setPage(1); }}>
-          <option value="">{t('启用状态')}</option><option value="enabled">{t('已启用')}</option><option value="disabled">{t('已停用')}</option>
-        </select>
+        <SinglePicker label={t('连接状态')} value={hostOnline}
+          options={[{ value: '', label: t('全部连接状态') }, { value: 'online', label: t('在线') }, { value: 'offline', label: t('离线') }]}
+          onChange={value => { setHostOnline(value); setPage(1); }} />
+        <SinglePicker label={t('启用状态')} value={hostEnabled}
+          options={[{ value: '', label: t('全部启用状态') }, { value: 'enabled', label: t('已启用') }, { value: 'disabled', label: t('已停用') }]}
+          onChange={value => { setHostEnabled(value); setPage(1); }} />
       </>}
       <span className="toolbar-count">{loading ? t('载入中') : `${total} ${t('项')}`}</span></div>
     {canBatch && selectedItems.length > 0 && <div className="bulk-bar"><strong>{selectedItems.length} {t('项已选择')}</strong><div className="bulk-actions">
@@ -445,7 +449,9 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       </Fragment>;
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
-    <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><label>{t('每页')}<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ChevronLeft /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ChevronRight /></button></div>
+    <div className="pagination"><span>{total ? `${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} / ${total}` : `0 / 0`}</span><div className="page-size"><span>{t('每页')}</span><SinglePicker label={t('每页')} value={String(pageSize)}
+      options={[10, 25, 50, 100].map(size => ({ value: String(size), label: String(size) }))}
+      onChange={value => { setPageSize(Number(value)); setPage(1); }} /></div><button className="icon-btn" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} title={t('上一页')} aria-label={t('上一页')}><ChevronLeft /></button><strong>{page} / {pageCount}</strong><button className="icon-btn" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} title={t('下一页')} aria-label={t('下一页')}><ChevronRight /></button></div>
     {details && <ResourceDetails spec={spec} initial={details} actions={actions}
       allowClear={has('clear') && (mutable(details) || localClient(details))}
       allowEdit={has('update') && (mutable(details) || localClient(details))}

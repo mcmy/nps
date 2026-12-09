@@ -32,7 +32,7 @@ function useOverlayFocus(container: RefObject<HTMLElement>, initial: RefObject<H
     document.body.style.overflow = 'hidden';
     (initial.current?.matches(':disabled') ? overlay : initial.current ?? overlay).focus({ preventScroll: true });
     const key = (event: KeyboardEvent) => {
-      if (layer.inert) return;
+      if (layer.inert || event.defaultPrevented) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         dismiss();

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { choose } from './pickers.mjs';
 
 export async function verifyModernReview(browser, panel) {
   const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' });
@@ -109,11 +110,14 @@ export async function verifyModernReview(browser, panel) {
     await input('remark').fill(`review-remark-${id}`);
     await group('配额');
     assert.equal(await input('time_limit').inputValue(), '2035-03-04T20:30:17');
+    let generatedKey;
     if (oldCompression) {
       await group(name === '隧道' ? '路由' : '请求处理');
-      assert.deepEqual(await input('compress').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'snappy', 'zstd', 'off']);
+      const compression = editor().locator('[data-picker=compress]');
+      await compression.click();
+      assert.deepEqual(await compression.locator('..').getByRole('option').evaluateAll(options => options.map(option => option.dataset.value)), ['', 'snappy', 'zstd', 'off']);
       assert.equal(await input('compress').inputValue(), oldCompression);
-      await input('compress').selectOption(newCompression);
+      await choose(compression, newCompression);
     }
     if (name === '客户端') {
       assert.equal(await input('config_conn_allow').inputValue(), '1');
@@ -131,31 +135,37 @@ export async function verifyModernReview(browser, panel) {
       assert.equal(result.status, 1, JSON.stringify(result));
       assert(Math.abs(new Date(result.until).getTime() - Date.now() - 7200_000) < 30_000, result.until);
       await registration.close();
+      const generate = editor().getByRole('button', { name: '生成密钥' });
+      await generate.press('Enter');
+      generatedKey = await input('register_key').inputValue();
+      assert.match(generatedKey, /^[a-f0-9]{32}$/);
+      assert.equal(await editor().getByRole('link', { name: '登记链接', exact: true }).getAttribute('href'), '/manage/ip/register?key=' + generatedKey);
     }
     if (name === '域名代理') {
       assert.equal(await input('cert_mode').count(), 0);
       await group('基础');
-      await input('scheme').selectOption('all');
+      await choose(editor().locator('[data-picker=scheme]'), 'all');
       await group('TLS');
-      await input('cert_mode').selectOption('auto');
+      await choose(editor().locator('[data-picker=cert_mode]'), 'auto');
       assert.equal(await input('cert_file').count(), 0);
-      await input('https_mode').selectOption('passthrough');
+      await choose(editor().locator('[data-picker=https_mode]'), 'passthrough');
       assert.equal(await input('cert_mode').count(), 0);
-      await input('https_mode').selectOption('offload');
+      await choose(editor().locator('[data-picker=https_mode]'), 'offload');
       assert.equal(await input('cert_mode').inputValue(), 'auto');
-      await input('cert_mode').selectOption('default');
+      await choose(editor().locator('[data-picker=cert_mode]'), 'default');
       await group('基础');
-      await input('scheme').selectOption('http');
-      await input('scheme').selectOption('all');
+      await choose(editor().locator('[data-picker=scheme]'), 'http');
+      await choose(editor().locator('[data-picker=scheme]'), 'all');
       await group('TLS');
-      await input('https_mode').selectOption('proxy');
+      await choose(editor().locator('[data-picker=https_mode]'), 'proxy');
       await group('基础');
-      await input('scheme').selectOption('http');
+      await choose(editor().locator('[data-picker=scheme]'), 'http');
     }
     await save(edit);
     const stored = await api(read, { id });
     assert.equal(stored.Flow.TimeLimit, original);
     if (newCompression) assert.equal(stored.Compress, newCompression);
+    if (generatedKey) assert.equal(stored.RegisterKey, generatedKey);
   }
 
   await nav('客户端');
@@ -185,7 +195,7 @@ export async function verifyModernReview(browser, panel) {
   await group('配额');
   await input('time_limit').fill('2036-01-01T20:00');
   await group('基础');
-  await input('config_conn_allow').selectOption('0');
+  await choose(editor().locator('[data-picker=config_conn_allow]'), '0');
   await save('client/edit');
   assert.equal((await api('client/getclient', { id: client })).Flow.TimeLimit, '2036-01-01T20:00:00+08:00');
   await row(client).getByRole('button', { name: '编辑', exact: true }).click();
@@ -200,19 +210,23 @@ export async function verifyModernReview(browser, panel) {
   assert.equal(await page.evaluate(() => window.copiedNPSValue), cleared.VerifyKey);
 
   await row(client).getByRole('button', { name: '连接命令', exact: true }).click();
-  const carrier = dialog().locator('select[name=carrier]');
-  await carrier.selectOption('tcp');
+  const carrier = dialog().locator('[data-picker=carrier]');
+  await choose(carrier, 'tcp');
   assert.equal(await dialog().getByText('HTTP 版本', { exact: true }).count(), 0);
-  await carrier.selectOption('https');
+  await choose(carrier, 'https');
   const versions = dialog().getByRole('group', { name: 'HTTP 版本', exact: true });
   await versions.getByLabel('h3', { exact: true }).check();
   await versions.getByLabel('h2', { exact: true }).check();
   assert.equal(await versions.locator('output').textContent(), 'h3 → h2');
-  assert.deepEqual(await dialog().locator('select[name=dirs] option').evaluateAll(options => options.map(option => option.value)), ['']);
+  const dirs = dialog().locator('[data-picker=dirs]');
+  await dirs.click();
+  assert.deepEqual(await dirs.locator('..').getByRole('option').evaluateAll(options => options.map(option => option.dataset.value)), ['']);
+  await page.keyboard.press('Escape');
+  assert.equal(await dirs.getAttribute('aria-expanded'), 'false');
   await dialog().getByRole('button', { name: '新增路径', exact: true }).click();
   assert.equal(await carrier.count(), 2);
   await dialog().getByRole('button', { name: '新增本地访问', exact: true }).click();
-  await dialog().locator('select[name=access_type]').selectOption('socks5');
+  await choose(dialog().locator('[data-picker=access_type]'), 'socks5');
   assert.equal(await dialog().getByLabel('目标地址', { exact: true }).count(), 0);
   await dialog().getByRole('button', { name: '添加代理账号', exact: true }).click();
   await dialog().getByLabel('用户名', { exact: true }).fill('example-user');
@@ -267,11 +281,10 @@ export async function verifyModernReview(browser, panel) {
   await site.getByRole('button', { name: '添加该站点路由' }).click();
   assert.equal(await input('host').inputValue(), hostname);
   assert.equal(await input('scheme').inputValue(), 'http');
-  await editor().getByLabel('搜索客户端').fill('review-remark-');
-  await input('client_id').selectOption(String(client));
+  await choose(editor().locator('[data-picker=client_id]'), String(client), `review-remark-${client}`);
   await input('target').fill('127.0.0.1:9191');
   await group('请求处理');
-  await page.getByLabel('匹配方式').selectOption('regex');
+  await choose(editor().getByRole('button', { name: '匹配方式' }), 'regex');
   await editor().getByLabel('匹配路径', { exact: true }).fill('^/review$');
   await editor().getByLabel('预览路径', { exact: true }).fill('/review');
   await editor().getByText('先匹配了另一条正则规则', { exact: false }).waitFor();
@@ -333,7 +346,7 @@ export async function verifyModernReview(browser, panel) {
     cert_file: 'fixture-cert.pem', key_file: 'fixture-key.pem',
   });
   await row(childRoute).getByRole('button', { name: '编辑', exact: true }).click();
-  await input('scheme').selectOption('all');
+  await choose(editor().locator('[data-picker=scheme]'), 'all');
   await group('TLS');
   await editor().getByRole('button', { name: '复用证书', exact: true }).click();
   assert.equal(await input('cert_mode').inputValue(), 'upload');
