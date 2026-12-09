@@ -243,10 +243,26 @@ export async function verifyLegacy(browser, panel, { clientID, asset }) {
   assert.match(await npc.textContent(), /ghcr\.io\/mcmy\/nps-client /);
   await page.locator('input[data-bind=dockerImage]').fill('registry.example:5000/team/npc:stable');
   assert.match(await npc.textContent(), /registry\.example:5000\/team\/npc:stable /);
+  const { rows } = await (await page.request.post(panel + '/api/v1/index/gettunnel', { form: {
+    type: 'clientlink', limit: '0', offset: '0', search: 'mode-clientlink',
+  } })).json();
+  const link = rows.find(row => row.Mode === 'clientlink' && row.Remark === 'mode-clientlink');
+  assert(link);
+  await page.goto(panel + '/index/clientlink');
+  await page.getByText('mode-clientlink', { exact: true }).waitFor();
+  await page.goto(panel + '/index/edit?id=' + link.Id);
+  const linkForm = page.locator('form.resource-form');
+  assert.equal(await linkForm.locator('select[name=type]').inputValue(), 'clientlink');
+  const modeLabel = linkForm.locator('[langtag=word-clientlink-mode]');
+  for (const [lang, label] of [['en-US', 'Connection mode'], ['zh-CN', '连接方式']]) {
+    await page.locator('#languagemenu').click();
+    await page.locator(`#languagemenu + ul li[lang=${lang}] a`).click();
+    await modeLabel.filter({ hasText: label }).waitFor();
+  }
   assert.equal((await page.request.get(new URL(asset, panel).href)).status(), 404);
   assert.deepEqual(forbidden, []);
   await page.context().close();
-  console.log('passed: classic landing, login, both Docker generators, modern asset denied');
+  console.log('passed: classic landing, login, both Docker generators, client link list and bilingual form, modern asset denied');
 }
 
 export async function verifyTunnelModes(browser, panel, clientID) {
@@ -276,8 +292,10 @@ export async function verifyTunnelModes(browser, panel, clientID) {
       return body.data ?? body;
     };
     const bootstrap = await (await page.request.get(panel + '/api/v1/auth/bootstrap')).json();
-    const expected = ['tcp', 'udp', 'mixProxy', 'secret', 'httpProxy', 'socks5'];
+    const expected = ['tcp', 'udp', 'mixProxy', 'secret', 'clientlink', 'httpProxy', 'socks5'];
     if (bootstrap.features.transparent_tcp) expected.push('tcpTrans');
+    const target = await (await page.request.post(panel + '/api/v1/client/add', { form: { remark: 'link-target-fixture' } })).json();
+    assert.equal(target.status, 1);
 
     for (const mode of expected) {
       await page.getByRole('button', { name: '新增', exact: true }).click();
@@ -295,6 +313,26 @@ export async function verifyTunnelModes(browser, panel, clientID) {
         await group('路由');
         await choose(panelBody().locator('[data-picker=target_type]'), 'udp');
         await choose(panelBody().locator('[data-picker=no_relay]'), '1');
+      } else if (mode === 'clientlink') {
+        await input('link_port').fill('19000');
+        await input('link_target_port').fill('19001');
+        await choose(panelBody().locator('[data-picker=link_client_id]'), String(target.id));
+        await choose(panelBody().locator('[data-picker=link_protocol]'), 'all');
+        await choose(panelBody().locator('[data-picker=link_mode]'), 'relay');
+        const id = await save('add');
+        const record = await read(id);
+        assert.equal(record.LinkClientID, target.id);
+        assert.equal(record.LinkMode, 'relay');
+        assert.equal(record.LinkProtocol, 'all');
+        await choose(page.getByRole('button', { name: '模式筛选' }), mode);
+        const row = page.locator('#resource-' + id);
+        await row.getByRole('button', { name: '编辑', exact: true }).click();
+        await choose(panelBody().locator('[data-picker=link_mode]'), 'direct');
+        await save('edit');
+        const edited = await read(id);
+        assert.equal(edited.LinkMode, 'direct');
+        await choose(page.getByRole('button', { name: '模式筛选' }), '');
+        continue;
       } else {
         await input('port').fill('0');
         await input('server_ip').fill('127.0.0.1');

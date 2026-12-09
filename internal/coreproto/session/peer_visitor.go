@@ -179,6 +179,7 @@ func (o *OuterSessions) Close() {
 
 // VisitorConfig is one link a visitor reaches.
 type VisitorConfig struct {
+	Session    *clientSession // managed access stays on the session that bound its listener
 	Outer      *OuterSessions
 	Access     []byte
 	Mode       uint64        // wire.ConnRelay, ConnAuto or ConnDirect
@@ -269,6 +270,11 @@ func (v *Visitor) link(ctx context.Context) (*visitorLink, error) {
 		return nil, err
 	}
 	v.mu.Lock()
+	if err := v.ctx.Err(); err != nil {
+		v.mu.Unlock()
+		l.close()
+		return nil, err
+	}
 	v.cur = l
 	v.mu.Unlock()
 	return l, nil
@@ -369,7 +375,7 @@ func (v *Visitor) makeLink(ctx context.Context) (_ *visitorLink, err error) {
 			v.cfg.Outer.setNeed(v, false)
 		}
 	}()
-	s, err := v.cfg.Outer.get(ctx)
+	s, err := v.session(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +535,7 @@ func (l *visitorLink) start(ctx context.Context) error {
 }
 
 func (l *visitorLink) openRelay(ctx context.Context) (zmux.PipeIO, error) {
-	s, err := l.v.cfg.Outer.get(ctx)
+	s, err := l.v.session(ctx)
 	if err != nil {
 		return zmux.PipeIO{}, err
 	}
@@ -577,7 +583,7 @@ func (r *refusalReader) SetReadDeadline(t time.Time) error {
 
 // punch makes a direct path and opens a pipe on it.
 func (l *visitorLink) punch(ctx context.Context, background bool) (zmux.PipeIO, error) {
-	s, err := l.v.cfg.Outer.get(ctx)
+	s, err := l.v.session(ctx)
 	if err != nil {
 		return zmux.PipeIO{}, err
 	}

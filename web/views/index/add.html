@@ -26,6 +26,7 @@
                                         <span id="casesocks5" langtag="info-casesocks5"></span>
                                         <span id="casemixProxy" langtag="info-casemixproxy"></span>
                                         <span id="casesecret" langtag="info-casesecret"></span>
+                                        {{if .isAdmin}}<span id="caseclientlink" langtag="info-caseclientlink"></span>{{end}}
                                     </span>
                                     <select class="form-control selectpicker" id="type" name="type">
                                         <option value="tcp" langtag="scheme-tcp"></option>
@@ -34,12 +35,13 @@
                                         {{/*<option value="httpProxy" langtag="scheme-httpProxy"></option>*/}}
                                         {{/*<option value="socks5" langtag="scheme-socks5"></option>*/}}
                                         <option value="secret" langtag="scheme-secret"></option>
+                                        {{if .isAdmin}}<option value="clientlink" langtag="scheme-clientlink"></option>{{end}}
                                         
                                     </select>
                                 </div>
                             </div>
                             <div class="form-group" id="client_id">
-                                <label class="control-label font-bold" langtag="word-clientid"></label>
+                                <label class="control-label font-bold" id="source-client-label" langtag="word-clientid"></label>
                                 <div class="col-sm-12">
                                     <select class="form-control" name="client_id" data-live-search="true" required></select>
                                 </div>
@@ -64,12 +66,34 @@
                             </div>
                             {{end}}
                             <div class="form-group" id="port">
-                                <label class="control-label font-bold" langtag="word-serverport"></label>
+                                <label class="control-label font-bold" id="listen-port-label" langtag="word-serverport"></label>
                                 <div class="col-sm-12">
                                     <input class="form-control" langtag="info-suchasport" name="port" placeholder="" type="text" inputmode="text" autocomplete="off">
                                     <span class="help-block m-b-none port-range-hint" langtag="info-portrange"></span>
                                 </div>
                             </div>
+                            {{if .isAdmin}}
+                            <div class="form-group" id="link_listen_ip">
+                                <label class="control-label font-bold" langtag="word-clientlink-listen-ip"></label>
+                                <div class="col-sm-12"><input class="form-control" name="link_listen_ip" type="text" value="127.0.0.1" required></div>
+                            </div>
+                            <div class="form-group" id="link_client_id">
+                                <label class="control-label font-bold" langtag="word-clientlink-target-client"></label>
+                                <div class="col-sm-12"><select class="form-control" name="link_client_id" data-live-search="true" required></select></div>
+                            </div>
+                            <div class="form-group" id="link_target_port">
+                                <label class="control-label font-bold" langtag="word-clientlink-target-port"></label>
+                                <div class="col-sm-12"><input class="form-control" name="link_target_port" type="number" min="1" max="65535" value="" required></div>
+                            </div>
+                            <div class="form-group" id="link_protocol">
+                                <label class="control-label font-bold" langtag="word-clientlink-protocol"></label>
+                                <div class="col-sm-12"><select class="form-control selectpicker" name="link_protocol"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="all">TCP / UDP</option></select></div>
+                            </div>
+                            <div class="form-group" id="link_mode">
+                                <label class="control-label font-bold" langtag="word-clientlink-mode"></label>
+                                <div class="col-sm-12"><select class="form-control selectpicker" name="link_mode"><option value="auto" langtag="word-clientlink-auto"></option><option value="relay" langtag="word-clientlink-relay"></option><option value="direct" langtag="word-clientlink-direct"></option></select></div>
+                            </div>
+                            {{end}}
                             <div class="form-group" id="target_type">
                                 <label class="control-label font-bold" langtag="word-targettype"></label>
                                 <div class="col-sm-12">
@@ -378,12 +402,19 @@
     //arr["httpProxy"] = ["auth", "port", "client_id", "server_ip", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit"]
     arr["secret"] = ["compress_alg", "password", "client_id", "flow_reset", "max_conn", "flow_limit", "upload_limit", "download_limit", "time_limit", "local_proxy", "no_relay", "dest_acl_mode", "dest_acl_rules"]
 
+    arr["clientlink"] = ["client_id", "port", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode", "flow_reset", "max_conn", "flow_limit", "time_limit"]
+
     function resetForm() {
         $(".form-group[id]").css("display", "none");
         $("#usecase span").css("display", "none");
         o = $("#type").val();
         $('#case' + o).css("display", "inline")
-        $('.p2p-rate-hint').toggle(o === 'secret');
+        var managed = o === 'clientlink';
+        $("#source-client-label").attr("langtag", managed ? "word-clientlink-source-client" : "word-clientid");
+        $("#listen-port-label").attr("langtag", managed ? "word-clientlink-source-port" : "word-serverport");
+        $('body').setLang('#client_id');
+        $('body').setLang('#port');
+        $('.p2p-rate-hint').toggle(o === 'secret' || managed);
         $('.secret-destacl-hint').toggle(o === 'secret');
         $('.destacl-hint').toggle(o !== 'secret');
         $('.port-range-hint').toggle(o === 'tcp' || o === 'udp');
@@ -441,8 +472,8 @@
         }, "json").fail(function () { initClientPicker(""); });
     }
 
-    function initClientPicker(clientId) {
-        $("select[name='client_id']").selectpicker({
+    function initClientPicker(clientId, name) {
+        $("select[name='" + (name || "client_id") + "']").selectpicker({
             liveSearch: true,
             source: {
                 data: function (callback, page) {
@@ -454,6 +485,7 @@
                         success: function(response) {
                             // 转换数据格式（必须包含 `value` 和 `text`）
                             const results = $.map(response.rows, function(item) {
+                                if (name === "link_client_id" && item.Id <= 0) return null;
                                 let displayText = item.Remark ? item.Id + ' · ' + item.Remark : item.Id.toString();
                                 return {
                                     value: item.Id,     // 选项的 value
@@ -478,6 +510,7 @@
                         success: function(response) {
                             // 转换数据格式（必须包含 `value` 和 `text`）
                             const results = $.map(response.rows, function(item) {
+                                if (name === "link_client_id" && item.Id <= 0) return null;
                                 let displayText = item.Remark ? item.Id + ' · ' + item.Remark : item.Id.toString();
                                 return {
                                     value: item.Id,    // 选项的 value
@@ -502,6 +535,7 @@
             noneResultsText: languages['content']['bootstrap-select']['noneResultsText'][current]
         };
         getClientList();
+        {{if .isAdmin}}initClientPicker("", "link_client_id");{{end}}
     }
     // A new point-to-point tunnel goes on to the command of its visitor.
     window.npsAddedURL = function (id) {

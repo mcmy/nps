@@ -20,7 +20,8 @@ type Hello struct {
 	// InstallID is the client's install ID for this server account, a
 	// canonical lowercase UUID string; "" when it does not say. It is shown,
 	// never trusted.
-	InstallID string
+	InstallID      string
+	ManagedNetwork []byte
 }
 
 func clip(s string) []byte {
@@ -53,6 +54,9 @@ func AppendHello(b []byte, h *Hello) []byte {
 	if h.InstallID != "" {
 		b = AppendBytes(b, KeyInstallID, clip(h.InstallID))
 	}
+	if len(h.ManagedNetwork) == 32 {
+		b = AppendBytes(b, KeyManagedNetwork, h.ManagedNetwork)
+	}
 	return b
 }
 
@@ -82,6 +86,10 @@ func ParseHello(b []byte) (Hello, error) {
 			// Anything but a bare address (zone dropped) is not kept.
 			if a, err := netip.ParseAddr(string(f.Data)); err == nil && len(f.Data) <= MaxLabel {
 				h.LocalAddr = a.WithZone("").Unmap().String()
+			}
+		case KeyManagedNetwork:
+			if len(f.Data) == 32 {
+				h.ManagedNetwork = append([]byte(nil), f.Data...)
 			}
 		case KeyInstallID:
 			// Anything but a canonical lowercase UUID is not kept.

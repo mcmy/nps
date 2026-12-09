@@ -77,6 +77,9 @@ func accessRefused(client int, src netip.AddrPort, extra ...any) {
 // password (§9.1). It is the one place the core protocol reads a secret task;
 // the task is checked again on every PIPE and PUNCH through the grant's Valid.
 func (s *Bridge) coreResolveLink(client int, r coreapi.LinkResolve) (*coreapi.LinkGrant, error) {
+	if value, ok := s.clientLinks.Load(string(r.AccessID)); ok {
+		return value.(*ClientLinkLease).grant(r)
+	}
 	refused := coreapi.LinkNotAllowed()
 	if len(r.AccessID) == 0 || !s.guessesLeft(client) {
 		return nil, refused
@@ -170,7 +173,7 @@ func (s *Bridge) coreResolveLink(client int, r coreapi.LinkResolve) (*coreapi.Li
 			flows := []*model.Flow{t.Flow, t.Client.Flow}
 			// The directions are the visitor's: its PIPE stands where the
 			// connection to an npc stands in a relay.
-			return newPipeLimiter(g.Writes(), flows, true), newPipeLimiter(g.Reads(), flows, false)
+			return newPipeLimiter(g.Writes(), flows, nil, true), newPipeLimiter(g.Reads(), flows, nil, false)
 		},
 	}, nil
 }
@@ -209,12 +212,13 @@ func watchExpiry(stop func(), flows ...*model.Flow) func() {
 // before they pass and counted at once, less what is given back, so a long
 // PIPE counts while it runs.
 type pipeLimiter struct {
-	limit    byterate.Reserver
-	counters []*byterate.Counter
-	inbound  bool
+	limit          byterate.Reserver
+	counters       []*byterate.Counter
+	reverseCounter *byterate.Counter
+	inbound        bool
 }
 
-func newPipeLimiter(rate byterate.Limiter, flows []*model.Flow, inbound bool) *pipeLimiter {
+func newPipeLimiter(rate byterate.Limiter, flows []*model.Flow, target *model.Flow, inbound bool) *pipeLimiter {
 	limiters := []byterate.Limiter{rate}
 	l := &pipeLimiter{inbound: inbound}
 	for _, f := range flows {
@@ -222,6 +226,10 @@ func newPipeLimiter(rate byterate.Limiter, flows []*model.Flow, inbound bool) *p
 			limiters = append(limiters, b)
 			l.counters = append(l.counters, f.Traffic())
 		}
+	}
+	if target != nil {
+		limiters = append(limiters, target.Budget())
+		l.reverseCounter = target.Traffic()
 	}
 	l.limit = byterate.NewHierarchy(limiters...)
 	return l
@@ -260,6 +268,13 @@ func (l *pipeLimiter) count(n int64) {
 			c.Add(0, n)
 		} else {
 			c.Add(n, 0)
+		}
+	}
+	if c := l.reverseCounter; c != nil {
+		if l.inbound {
+			c.Add(n, 0)
+		} else {
+			c.Add(0, n)
 		}
 	}
 }

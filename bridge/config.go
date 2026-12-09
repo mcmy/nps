@@ -174,8 +174,8 @@ loop:
 				}
 				continue
 			}
-			if t.Mode == "file" {
-				log.Info("tunnel from npc config refused", "client", client.Id, "remark", t.Remark, "reason", "file_mode_unsupported")
+			if t.Mode == "file" || t.Mode == model.ModeClientLink {
+				log.Info("tunnel from npc config refused", "client", client.Id, "remark", t.Remark, "mode", t.Mode, "reason", "mode_unsupported")
 				if !writeAddFail(c) {
 					fail = true
 					break loop
@@ -262,6 +262,7 @@ func configPortTask(t *model.Tunnel, client *model.Client, id int, ports, target
 	tl.Flow = new(model.Flow)
 	tl.RunStatus, tl.NowConn, tl.IsHttp, tl.Routes, tl.Generated = false, 0, false, nil, false
 	tl.ServiceKind, tl.ServiceName = "", ""
+	tl.LinkClientID, tl.LinkTargetPort, tl.LinkProtocol, tl.LinkMode = 0, 0, "", ""
 	tl.Ports, tl.TargetAddr = "", "" // what the ports and targets of the entry were made of
 	tl.CopySourceLists(new(model.SourceLists))
 	tl.UserAuth, tl.HealthConfig = nil, nil

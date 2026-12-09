@@ -4,7 +4,7 @@ import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord } from '../lib/types';
 import SinglePicker, { type PickerOption } from './SinglePicker';
 
-export default function ClientPicker({ actions, value, onChange, initial, field, error, onError, fallback = [] }: {
+export default function ClientPicker({ actions, value, onChange, initial, field, error, onError, fallback = [], name = 'client_id', label, managed = false }: {
   actions: Map<string, ActionEntry>;
   value: string;
   onChange: (value: string) => void;
@@ -13,6 +13,9 @@ export default function ClientPicker({ actions, value, onChange, initial, field,
   error?: string;
   onError?: (message: string, type: 'error') => void;
   fallback?: PickerOption[];
+  name?: string;
+  label?: string;
+  managed?: boolean;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -39,10 +42,10 @@ export default function ClientPicker({ actions, value, onChange, initial, field,
   }, [actions, canList, field, onError, open, search]);
 
   useEffect(() => {
-    if (field && !value && !search && result?.query === '' && result.total === 1 && result.rows.length) {
+    if (field && !managed && !value && !search && result?.query === '' && result.total === 1 && result.rows.length) {
       onChange(String(result.rows[0].Id));
     }
-  }, [field, onChange, result, search, value]);
+  }, [field, managed, onChange, result, search, value]);
 
   function clientOption(client: AnyRecord): PickerOption {
     const id = String(client.Id);
@@ -51,6 +54,7 @@ export default function ClientPicker({ actions, value, onChange, initial, field,
   }
   const matches = new Map<string, PickerOption>();
   for (const client of result?.query === search ? result.rows : []) {
+    if (managed && (client.Id <= 0 || client.NoStore || client.NoDisplay)) continue;
     const option = clientOption(client);
     matches.set(option.value, option);
   }
@@ -72,7 +76,7 @@ export default function ClientPicker({ actions, value, onChange, initial, field,
     options.splice(1, 0, { value: search, label: search });
   }
 
-  return <SinglePicker label={t('客户端 ID')} field={field} error={error} name={field ? 'client_id' : undefined} required={field}
+  return <SinglePicker label={t(label || '客户端 ID')} field={field} error={error} name={field ? name : undefined} required={field}
     value={value} options={options} onChange={next => {
       setChosen(options.find(option => option.value === next));
       onChange(next);

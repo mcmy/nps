@@ -76,6 +76,12 @@ func actionRouteMiddlewares(state *State, spec webapi.ActionSpec) []gin.HandlerF
 	if spec.ClientScope {
 		middlewares = append(middlewares, clientScopeMiddleware(state, spec.Ownership != webapi.ActionOwnershipNone))
 	}
+	if spec.Controller == "index" {
+		switch spec.Name {
+		case "add", "edit", "start", "stop", "clear", "del":
+			middlewares = append(middlewares, clientLinkMutationOrigin(state))
+		}
+	}
 	switch spec.Ownership {
 	case webapi.ActionOwnershipClient:
 		middlewares = append(middlewares, clientOwnershipMiddleware(state))

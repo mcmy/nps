@@ -19,6 +19,21 @@ func renderView(t *testing.T, tpl string, data map[string]any) string {
 	return out
 }
 
+func TestManagedClientLinkClassicForms(t *testing.T) {
+	task := &model.Tunnel{Id: 19, Mode: model.ModeClientLink, Client: &model.Client{Id: 1, Cnf: &model.Config{}},
+		Target: &model.Target{}, Flow: &model.Flow{}, LinkClientID: 2, ServerIp: "127.0.0.1",
+		Port: 18000, LinkTargetPort: 18001, LinkProtocol: "udp", LinkMode: "direct"}
+	for _, form := range []string{"index/add.html", "index/edit.html"} {
+		data := map[string]any{"t": task, "isAdmin": true, "name": model.ModeClientLink, "type": model.ModeClientLink}
+		page := renderView(t, form, data)
+		for _, key := range []string{"client_id", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode"} {
+			if !strings.Contains(page, `name="`+key+`"`) {
+				t.Errorf("%s missing %s", form, key)
+			}
+		}
+	}
+}
+
 // Without a shaping source the client pages carry nothing about shaping;
 // with one they show it as before.
 func TestClientPagesShapingOnlyWhenConfigured(t *testing.T) {

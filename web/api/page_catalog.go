@@ -187,6 +187,16 @@ func ProtectedPageSpecs() []PageSpec {
 		},
 		{
 			Controller: "index",
+			Action:     "clientlink",
+			Permission: webservice.PermissionManagementAdmin,
+			Protected:  true,
+			Section:    "tunnels",
+			Menu:       "clientlink",
+			Template:   "index/list.html",
+			Navigation: true,
+		},
+		{
+			Controller: "index",
 			Action:     "all",
 			Permission: webservice.PermissionTunnelsRead,
 			Protected:  true,

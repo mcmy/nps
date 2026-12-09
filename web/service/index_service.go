@@ -43,6 +43,7 @@ type DefaultIndexService struct {
 }
 
 type TunnelListInput struct {
+	IsAdmin  bool
 	Offset   int
 	Limit    int
 	Type     string
@@ -125,6 +126,9 @@ func (s DefaultIndexService) DashboardData(force bool) map[string]any {
 }
 
 func (s DefaultIndexService) ListTunnels(input TunnelListInput) ([]*model.Tunnel, int) {
+	if input.Type == model.ModeClientLink && !input.IsAdmin {
+		return nil, 0
+	}
 	return s.Backend.Runtime.ListTunnels(input.Offset, input.Limit, input.Type, input.ClientID, input.Search, input.Sort, input.Order)
 }
 
@@ -146,6 +150,10 @@ func (s DefaultIndexService) SaveTunnelLaunchForm(id int, form string) error {
 }
 
 func (s DefaultIndexService) AddTunnel(input TunnelInput) (TunnelMutation, error) {
+	if input.form().Mode == model.ModeClientLink {
+		batchLock.Lock()
+		defer batchLock.Unlock()
+	}
 	tunnel, err := s.prepareTunnel(input)
 	if err != nil {
 		return TunnelMutation{}, err
@@ -164,6 +172,9 @@ func (s DefaultIndexService) prepareTunnel(input TunnelInput) (*model.Tunnel, er
 		return nil, err
 	}
 	form := input.form()
+	if form.Mode == model.ModeClientLink && !input.IsAdmin {
+		return nil, ErrForbidden
+	}
 	destRules, err := normalizeDestRules(form.DestAclRules)
 	if err != nil {
 		return nil, err
@@ -183,8 +194,10 @@ func (s DefaultIndexService) prepareTunnel(input TunnelInput) (*model.Tunnel, er
 	if err := s.checkServiceTarget(tunnel, input.ClientID); err != nil {
 		return nil, err
 	}
-	if _, err := s.resolveTunnelPort(tunnel); err != nil {
-		return nil, err
+	if form.Mode != model.ModeClientLink {
+		if _, err := s.resolveTunnelPort(tunnel); err != nil {
+			return nil, err
+		}
 	}
 
 	client, err := s.Backend.Repository.GetClient(input.ClientID)
@@ -195,6 +208,11 @@ func (s DefaultIndexService) prepareTunnel(input TunnelInput) (*model.Tunnel, er
 		return nil, fmt.Errorf("%w: %q", ErrTunnelModeInvalid, form.Mode)
 	}
 	tunnel.Client = client
+	if tunnel.Mode == model.ModeClientLink {
+		if err := tunnel.ValidateClientLink(); err != nil {
+			return nil, err
+		}
+	}
 	if tunnel.Client.MaxTunnelNum != 0 && s.Backend.Repository.ClientEntryCount(tunnel.Client) >= tunnel.Client.MaxTunnelNum {
 		return nil, ErrTunnelLimitExceeded
 	}
@@ -236,6 +254,15 @@ func (s DefaultIndexService) EditTunnel(input TunnelInput) (TunnelMutation, erro
 	if err != nil {
 		return TunnelMutation{}, ErrTunnelNotFound
 	}
+	managed := stored.View().Mode == model.ModeClientLink
+	if managed || form.Mode == model.ModeClientLink {
+		if !input.IsAdmin {
+			return TunnelMutation{}, ErrForbidden
+		}
+		if form.Mode != "" && managed != (form.Mode == model.ModeClientLink) {
+			return TunnelMutation{}, ErrTunnelModeInvalid
+		}
+	}
 	// Edit a copy so that a rejected save leaves the stored task untouched.
 	tunnel := stored.Clone()
 
@@ -256,11 +283,16 @@ func (s DefaultIndexService) EditTunnel(input TunnelInput) (TunnelMutation, erro
 		targetFallback = tunnel.Target.TargetStr
 	}
 
-	if form.Port > 0 {
+	if form.Port > 0 || managed {
 		tunnel.Port = form.Port
 	}
 	tunnel.Mode = desiredMode
 	applyTunnelForm(tunnel, form, input, client.Id, targetFallback, destRules)
+	if managed {
+		if err := tunnel.ValidateClientLink(); err != nil {
+			return TunnelMutation{}, err
+		}
+	}
 	if err := s.checkServiceTarget(tunnel, client.Id); err != nil {
 		return TunnelMutation{}, err
 	}
@@ -298,7 +330,14 @@ func applyTunnelForm(tunnel, form *model.Tunnel, input TunnelInput, clientID int
 	tunnel.DestAclRules = destRules
 	tunnel.SetHealthCheck(formHealthCheck(form.HealthConfig))
 	tunnel.SetMaxConn(form.MaxConn)
-	tunnel.SetRateLimits(form.UploadLimit, form.DownloadLimit)
+	if tunnel.Mode == model.ModeClientLink {
+		tunnel.SetRateLimits(0, 0)
+		tunnel.Target = &model.Target{TargetStr: "127.0.0.1:" + strconv.Itoa(tunnel.LinkTargetPort)}
+		tunnel.Password = ""
+	} else {
+		tunnel.SetRateLimits(form.UploadLimit, form.DownloadLimit)
+		tunnel.LinkClientID, tunnel.LinkTargetPort, tunnel.LinkProtocol, tunnel.LinkMode = 0, 0, "", ""
+	}
 }
 
 // applyHostForm sets on host the settings of the submitted form other than
@@ -723,7 +762,7 @@ func (s DefaultIndexService) ServiceAvailable(client int, target string) bool {
 // webTunnelMode reports whether the web may create or edit a tunnel of mode;
 // an empty mode is left to the form defaults.
 func webTunnelMode(mode string) bool {
-	if mode == "" {
+	if mode == "" || mode == model.ModeClientLink {
 		return true
 	}
 	_, _, ok := importableMode(mode)

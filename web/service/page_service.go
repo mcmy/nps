@@ -83,6 +83,12 @@ func (s DefaultPageService) buildIndex(input PageBuildInput) (PageBuildResult, e
 	case "secret":
 		data["name"] = "secret"
 		data["type"] = "secret"
+	case model.ModeClientLink:
+		if !input.IsAdmin {
+			return PageBuildResult{}, ErrPageNotFound
+		}
+		data["name"] = model.ModeClientLink
+		data["type"] = model.ModeClientLink
 	case "host":
 		data["name"] = "host"
 		data["type"] = "hostServer"
@@ -92,6 +98,9 @@ func (s DefaultPageService) buildIndex(input PageBuildInput) (PageBuildResult, e
 		data["name"] = "client id:" + clientID
 	case "add":
 		data["type"] = pageParam(input, "type")
+		if data["type"] == model.ModeClientLink && !input.IsAdmin {
+			return PageBuildResult{}, ErrPageNotFound
+		}
 		data["client_id"] = pageParam(input, "client_id")
 		data["name"] = "add tunnel"
 	case "edit":

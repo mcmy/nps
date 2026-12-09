@@ -17,7 +17,8 @@ const (
 	OpHealth  Op = 8
 	OpUpdate  Op = 9
 	// OpP2PUsage carries the direct traffic a provider counted (§9.6).
-	OpP2PUsage Op = 10
+	OpP2PUsage      Op = 10
+	OpManagedListen Op = 11
 	// OpConfigUpload carries the byte exchange of the old protocol's config
 	// upload, from the client to the server. 0.35 transition: removed in the
 	// next major version. Its number is a temporary one, outside the table
@@ -31,18 +32,20 @@ const (
 
 // Known reports whether o is in the table of operations.
 func (o Op) Known() bool {
-	return o >= OpConfig && o <= OpP2PUsage || o == OpConfigUpload || o == OpRegister
+	return o >= OpConfig && o <= OpManagedListen || o == OpConfigUpload || o == OpRegister
 }
 
 // FromServer reports whether the server may open o towards the client: TCP
 // and UDP go from the entry to the exit, LINK, PIPE and PUNCH to the provider
 // (§2.1, §9).
 func (o Op) FromServer() bool {
-	return o == OpConfig || o == OpUpdate || o == OpLink || o == OpPipe || o == OpPunch || o == OpTCP || o == OpUDP
+	return o == OpManagedListen || o == OpConfig || o == OpUpdate || o == OpLink || o == OpPipe || o == OpPunch || o == OpTCP || o == OpUDP
 }
 
 // FromClient reports whether a client may open o towards the server.
-func (o Op) FromClient() bool { return o.Known() && o != OpConfig && o != OpUpdate }
+func (o Op) FromClient() bool {
+	return o.Known() && o != OpConfig && o != OpUpdate && o != OpManagedListen
+}
 
 // Common fields (§2.2), shared by Hello, OPEN_INFO and reply heads.
 var (
@@ -88,7 +91,8 @@ var (
 	// KeyInstallID in Hello is npc's install ID for this server account, a
 	// lowercase UUID string for the server to show; C=0, so an older server
 	// ignores it.
-	KeyInstallID = key(30, false, true)
+	KeyInstallID      = key(30, false, true)
+	KeyManagedNetwork = key(31, false, true)
 )
 
 // Common is the table of the common fields.
@@ -98,15 +102,16 @@ var Common = newSchema(
 	one(KeySeq), one(KeyTunnel), one(KeyAccess), one(KeyLinkKey), one(KeyConnMode), one(KeyScope),
 	one(KeyNameDest), many(KeyCompressAlg), one(KeyServerExit), one(KeyBackground),
 	one(KeyServerAddr), one(KeyTargetType), one(KeyProviderTarget), one(KeyVisitorOnly), one(KeyNoRelay), one(KeyRelayWatch), one(KeyLocalAddr),
-	one(KeyInstallID),
+	one(KeyInstallID), one(KeyManagedNetwork),
 )
 
 // Capabilities (§2.3).
 const (
-	CapLink    uint64 = 1
-	CapHealth  uint64 = 2
-	CapUpdate  uint64 = 3
-	CapShaping uint64 = 4
+	CapLink          uint64 = 1
+	CapHealth        uint64 = 2
+	CapUpdate        uint64 = 3
+	CapShaping       uint64 = 4
+	CapManagedListen uint64 = 5
 )
 
 // Compression algorithms (§7.1).
