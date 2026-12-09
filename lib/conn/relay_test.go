@@ -232,6 +232,41 @@ func TestCopyWaitGroupDetectsHTTP(t *testing.T) {
 	}
 }
 
+func TestWebTransportUsesBackendResponse(t *testing.T) {
+	tk := newRelayTask()
+	inbound := relayFlow(nil, nil, nil, tk, "", true)
+	outbound := relayFlow(nil, nil, nil, tk, "", false)
+	inbound.First([]byte("GET / HTTP/1.1\r\n"))
+	if !tk.IsHttp || tk.ObservedWebTransport() != "" {
+		t.Fatal("the visitor request changed the backend observation")
+	}
+
+	// Only the prefix of the first TLS record may be available to the relay.
+	serverHello := []byte{22, 3, 3, 0, 42, 2, 0, 0, 38, 3, 3}
+	clientHello := bytes.Clone(serverHello)
+	clientHello[5] = 1
+	invalidRecord := bytes.Clone(serverHello)
+	invalidRecord[4] = 4
+	for _, tc := range []struct {
+		response []byte
+		want     string
+	}{
+		{[]byte("HTTP/1.1 200 OK\r\n"), "http"},
+		{[]byte("HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"), ""},
+		{serverHello, "tls"},
+		{clientHello, ""},
+		{serverHello, "tls"},
+		{serverHello[:10], ""},
+		{invalidRecord, ""},
+		{[]byte("SSH-2.0-OpenSSH\r\n"), ""},
+	} {
+		outbound.First(tc.response)
+		if got := tk.Clone().ObservedWebTransport(); got != tc.want {
+			t.Fatalf("backend prefix %x: transport = %q, want %q", tc.response, got, tc.want)
+		}
+	}
+}
+
 func TestRelayFramedUDPKeepsDatagrams(t *testing.T) {
 	target, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

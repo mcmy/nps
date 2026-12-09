@@ -27,6 +27,8 @@ const english: Record<string, string> = {
   "未监听": "Not listening",
   "客户端连接": "Client connection",
   "打开 TCP 入口": "Open TCP endpoint",
+  "打开 HTTP 入口": "Open HTTP endpoint",
+  "打开 HTTPS 入口": "Open HTTPS endpoint",
   "剩余流量": "Remaining traffic",
   "剩余时间": "Time remaining",
   "直连流量（接收 / 发送）": "Direct traffic (received / sent)",

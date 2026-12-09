@@ -744,13 +744,14 @@ type Tunnel struct {
 	DestAclRules string // one rule per line
 	destAcl      *acl.Dest
 	SourceLists
-	NoStore     bool
-	IsHttp      bool
-	HttpProxy   bool
-	Socks5Proxy bool
-	LocalPath   string
-	StripPre    string
-	ReadOnly    bool
+	NoStore      bool
+	IsHttp       bool
+	webTransport string // Recognized transport from the last sampled backend response.
+	HttpProxy    bool
+	Socks5Proxy  bool
+	LocalPath    string
+	StripPre     string
+	ReadOnly     bool
 	// NoRelay keeps the server from relaying a secret tunnel's links: the
 	// visitor and the provider must reach each other directly.
 	NoRelay      bool `json:",omitempty"`
@@ -933,6 +934,7 @@ func (t *Tunnel) Clone() *Tunnel {
 		NoStore:      t.NoStore,
 		Routes:       t.Routes,
 		IsHttp:       t.IsHttp,
+		webTransport: t.webTransport,
 		HttpProxy:    t.HttpProxy,
 		Socks5Proxy:  t.Socks5Proxy,
 		LocalPath:    t.LocalPath,
@@ -1439,6 +1441,21 @@ func (t *Tunnel) RelayTarget() string {
 func (t *Tunnel) SetIsHTTP(isHTTP bool) {
 	t.Lock()
 	t.IsHttp = isHTTP
+	t.Unlock()
+}
+
+// ObservedWebTransport reports "http", "tls", or the empty string when the
+// listener has no recognized response. The observation is runtime-only.
+func (t *Tunnel) ObservedWebTransport() string {
+	t.RLock()
+	defer t.RUnlock()
+	return t.webTransport
+}
+
+// SetObservedWebTransport records a backend response or clears the observation.
+func (t *Tunnel) SetObservedWebTransport(transport string) {
+	t.Lock()
+	t.webTransport = transport
 	t.Unlock()
 }
 

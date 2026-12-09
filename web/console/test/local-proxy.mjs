@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createServer as reservePort } from 'node:net';
 
 export async function verifyLocalProxy(browser, panel) {
   const page = await browser.newPage();
@@ -66,6 +69,37 @@ export async function verifyLocalProxy(browser, panel) {
     }
     await page.unroute('**/api/v1/client/list?*');
 
+    const target = createServer((_, response) => response.end('first request through the HTTP tunnel'));
+    target.listen(0, '127.0.0.1');
+    await once(target, 'listening');
+    try {
+      const reservation = reservePort();
+      reservation.listen(0, '127.0.0.1');
+      await once(reservation, 'listening');
+      const { port } = reservation.address();
+      await new Promise(resolve => reservation.close(resolve));
+      const tunnel = await (await page.request.post(panel + '/api/v1/index/add', {
+        form: { client_id: '-1', type: 'tcp', server_ip: '127.0.0.1', port: String(port),
+          target: '127.0.0.1:' + target.address().port },
+      })).json();
+      assert.equal(tunnel.status, 1);
+      await button(page.getByRole('navigation'), '隧道').click();
+      const entry = row(tunnel.id);
+      const http = entry.getByRole('link', { name: '打开 HTTP 入口' });
+      assert.equal(await http.getAttribute('href'), `http://127.0.0.1:${port}/`);
+      assert.equal(await entry.getByRole('link', { name: '打开 HTTPS 入口' }).getAttribute('href'), `https://127.0.0.1:${port}/`);
+      assert.equal(await entry.getByRole('link', { name: '打开 TCP 入口' }).count(), 0);
+      const [popup] = await Promise.all([page.waitForEvent('popup'), http.click()]);
+      assert.equal(await popup.locator('body').innerText(), 'first request through the HTTP tunnel');
+      await popup.close();
+      await button(page, '刷新').click();
+      assert.equal(await entry.getByRole('link', { name: '打开 TCP 入口' }).getAttribute('href'), `http://127.0.0.1:${port}/`);
+      assert.equal(await entry.getByRole('link', { name: '打开 HTTPS 入口' }).count(), 0);
+    } finally {
+      target.closeAllConnections();
+      await new Promise(resolve => target.close(resolve));
+    }
+
     const owner = 'local-proxy-review-user';
     const password = 'local-proxy-review-password';
     const created = await (await post('add', { remark: owner, web_username: owner, web_password: password })).json();
@@ -78,7 +112,7 @@ export async function verifyLocalProxy(browser, panel) {
     assert.equal(await row(created.id).getByRole('checkbox').count(), 0);
     for (const label of ['启用', '停用', '删除']) assert.equal(await button(row(created.id), label).count(), 0, label);
     assert.equal((await post('changestatus', { id: '-1', status: '0' })).status(), 403);
-    console.log('passed: modern Local Proxy status true → false → true via UI, protected rows and ordinary user permissions');
+    console.log('passed: modern Local Proxy status true → false → true via UI, first HTTP visit, protected rows and ordinary user permissions');
   } finally {
     await page.context().close();
   }

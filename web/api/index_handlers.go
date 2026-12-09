@@ -386,10 +386,11 @@ type tunnelRateRow struct {
 	NowConn    int32
 	HasLaunch  bool `json:",omitempty"`
 	// ServiceDown marks a target naming a virtual service nobody reports.
-	ServiceDown    bool `json:",omitempty"`
-	UploadRate     int64
-	DownloadRate   int64
-	TimeLimitLocal string `json:"time_limit_local,omitempty"`
+	ServiceDown          bool   `json:",omitempty"`
+	ObservedWebTransport string `json:"observed_web_transport,omitempty"`
+	UploadRate           int64
+	DownloadRate         int64
+	TimeLimitLocal       string `json:"time_limit_local,omitempty"`
 }
 
 type hostRateRow struct {
@@ -421,7 +422,9 @@ func tunnelRateRows(rows []*model.Tunnel) []*tunnelRateRow {
 			continue
 		}
 		upload, download := row.CurrentRates()
-		result[i] = &tunnelRateRow{Tunnel: row.Clone(), HasLaunch: row.LaunchForm != "", NowConn: row.CurrentConnections(), UploadRate: upload, DownloadRate: download}
+		snapshot := row.Clone()
+		result[i] = &tunnelRateRow{Tunnel: snapshot, HasLaunch: row.LaunchForm != "", NowConn: row.CurrentConnections(),
+			UploadRate: upload, DownloadRate: download, ObservedWebTransport: snapshot.ObservedWebTransport()}
 	}
 	return result
 }

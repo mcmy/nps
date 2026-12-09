@@ -423,7 +423,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           const peer = peers.indexOf(item);
           const dragged = dragID ? peers.findIndex(row => row.id === dragID) : -1;
           const routeLink = site && siteURL(site, item.scheme, network, item.location);
-          const tunnelLink = spec.resource === 'tunnels' && tunnelTestURL(item, network.ip);
+          const tunnelLinks = spec.resource === 'tunnels' ? tunnelTestLinks(item, network.ip) : [];
           const expanded = expandedClients.has(item.id);
           return <Fragment key={item.mode === 'service' ? `${item.client_id}/${item.service_kind}/${item.service_name}` : item.id}><tr id={`resource-${item.id}`} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined} tabIndex={-1}
             onDragOver={peer >= 0 ? event => {
@@ -481,7 +481,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           {copy('复制入口地址', ['tcp', 'udp'].includes(item.mode) && tunnelAddress(item, network.ip))}
           {copy('复制目标', item.target)}{copy('复制识别密钥', item.mode === 'secret' && item.password)}
           {copy('复制验证密钥', !item.client?.no_store && item.client?.verify_key)}
-          {tunnelLink && <a className="btn" href={tunnelLink} target="_blank" rel="noreferrer">{t('打开 TCP 入口')}</a>}
+          {tunnelLinks.map(({ href, label }) => <a key={href} className="btn" href={href} target="_blank" rel="noreferrer">{t(label)}</a>)}
         </>}
         {has('ping') && item.is_connect && resourceID(item) > 0 && <button className="btn" title={t('测试延迟')} aria-label={t('测试延迟')} disabled={pingResults[resourceID(item)] === '…'} onClick={() => void ping(item)}>
           <Activity />{pingResults[resourceID(item)] || ''}</button>}
@@ -960,13 +960,16 @@ function readPage(query: URLSearchParams) {
   return Number.isSafeInteger(page) && page > 0 ? page : 1;
 }
 
-function tunnelTestURL(item: AnyRecord, server = '') {
+function tunnelTestLinks(item: AnyRecord, server = '') {
   const port = Number(item.listener_port);
-  if (item.mode !== 'tcp' || !item.run_status || !Number.isInteger(port) || port <= 0 || port > 65535) return '';
-  // Match the legacy online TCP link, with the listening-only HTTP fallback.
-  const scheme = item.client_connected && !item.is_http ? 'https' : 'http';
+  if (item.mode !== 'tcp' || !item.run_status || !Number.isInteger(port) || port <= 0 || port > 65535) return [];
   try {
-    const url = new URL(`${scheme}://${tunnelAddress(item, server || location.hostname, port)}`);
-    return url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash ? url.href : '';
-  } catch { return ''; }
+    const address = tunnelAddress(item, server || location.hostname, port);
+    const http = new URL('http://' + address);
+    if (http.pathname !== '/' || http.username || http.password || http.search || http.hash) return [];
+    const https = new URL('https://' + address);
+    if (item.observed_web_transport === 'http') return [{ href: http.href, label: '打开 TCP 入口' }];
+    if (item.observed_web_transport === 'tls') return [{ href: https.href, label: '打开 TCP 入口' }];
+    return [{ href: http.href, label: '打开 HTTP 入口' }, { href: https.href, label: '打开 HTTPS 入口' }];
+  } catch { return []; }
 }
