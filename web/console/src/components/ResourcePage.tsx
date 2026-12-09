@@ -272,7 +272,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           await actionRequest(actions, spec.resource, apiAction, { id: item.id }, body, controller.signal);
           succeeded++;
         } catch (error) {
-          failures.push(`#${item.id}: ${controller.signal.aborted ? t('请求超时') : (error as Error).message}`);
+          failures.push(`#${item.id}: ${t(controller.signal.aborted ? '请求超时' : (error as Error).message)}`);
         } finally { window.clearTimeout(timer); }
       }
       const summary = t('成功 {success} · 失败 {failed} · 跳过 {skipped}')

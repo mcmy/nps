@@ -250,7 +250,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   const renderField = (field: Field) => {
     const name = field.key;
     const value = values?.[name] ?? '';
-    const error = fieldError?.name === name ? fieldError.message : undefined;
+    const error = fieldError?.name === name ? t(fieldError.message) : undefined;
     const errorID = error ? `${formID}-${name}-error` : undefined;
     const available = name === 'type' ? supportedModes : field.options;
     const options = available && (available.includes(value) || !value ? available : [...available, value]);
@@ -272,7 +272,9 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
     </div>;
     const label = t(name === 'target' && values?.type === 'secret' ? '默认目标地址' : field.label);
     if (options) return <SinglePicker key={name} field name={name} label={label} value={fixedLocal ? '1' : value}
-      options={options.map(option => ({ value: option, label: t(fieldOptionLabel(field, option)) }))}
+      options={options.map(option => ({
+        value: option, label: available?.includes(option) ? t(fieldOptionLabel(field, option)) : option,
+      }))}
       error={error} disabled={fixedLocal} onChange={next => set(name, next)} />;
     const fieldID = formID + '-' + name;
     if (name === 'register_key') return <div key={name} className="field key-field">
@@ -344,7 +346,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         aria-labelledby={expandAll ? undefined : `${formID}-tab-${index}`} key={name} hidden={!expandAll && activeGroup !== name} data-editor-group={name}>
         {expandAll && <h3>{t(name)}</h3>}
         <div className="form-grid">
-          {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? fieldError.message : undefined} actions={actions} value={values.client_id}
+          {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? t(fieldError.message) : undefined} actions={actions} value={values.client_id}
             initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
           {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
           {name === 'TLS' && tls && <SinglePicker field name="https_mode" label={t('HTTPS 模式')} value={values.https_mode}

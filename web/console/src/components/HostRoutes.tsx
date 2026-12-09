@@ -69,7 +69,7 @@ export default function HostRoutes({ actions, hostname, clientID, scheme: siteSc
       <label className="field">{t('路径')}<input name="path" value={path} onChange={event => setPath(event.target.value)} /></label>
       <button className="btn primary" type="submit" disabled={busy}>{t(busy ? '处理中…' : '测试')}</button>
     </form>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{t(error)}</p>}
     {result && <div className="detail-sections route-match-results">
       <dl className="detail-grid">
         <div><dt>{t('命中条目')}</dt><dd>{result.winner ? '#' + (result.winner.id || '—') + ' · ' + result.winner.pattern : '—'}</dd></div>

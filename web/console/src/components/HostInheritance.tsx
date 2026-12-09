@@ -36,7 +36,7 @@ export default function HostInheritance({ actions, host, scheme: initialScheme, 
     <summary>{t('继承与排除')}</summary>
     {open && <>
       <SinglePicker label={t('协议')} value={scheme} onChange={setScheme} options={['https', 'http'].map(value => ({ value, label: value }))} />
-      {error ? <p role="alert">{error}</p> : !result ? <p role="status">{t('载入中')}</p>
+      {error ? <p role="alert">{t(error)}</p> : !result ? <p role="status">{t('载入中')}</p>
         : !groups.size && <p>{t('此站点没有继承或排除的规则')}</p>}
       {[...groups].map(([pattern, entries]) => <details key={pattern} className="route-disclosure">
         <summary>{pattern} · {entries.length}</summary>

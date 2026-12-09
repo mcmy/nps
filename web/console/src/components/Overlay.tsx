@@ -93,5 +93,5 @@ export function ConfirmDialog({ title, message, danger = true, busy, onCancel, o
 export interface ToastItem { id: number; message: string; type: 'success' | 'error' }
 export function Toasts({ items, dismiss }: { items: ToastItem[]; dismiss: (id: number) => void }) {
   const { t } = useI18n();
-  return createPortal(<div className="toast-region" aria-live="polite">{items.map(item => <div className={`toast ${item.type}`} key={item.id}>{item.type === 'success' ? <CheckCircle2 /> : <XCircle />}<span>{item.message}</span><button onClick={() => dismiss(item.id)} aria-label={t('关闭')}><X size={14} /></button></div>)}</div>, document.body);
+  return createPortal(<div className="toast-region" aria-live="polite">{items.map(item => <div className={`toast ${item.type}`} key={item.id}>{item.type === 'success' ? <CheckCircle2 /> : <XCircle />}<span>{t(item.message)}</span><button onClick={() => dismiss(item.id)} aria-label={t('关闭')}><X size={14} /></button></div>)}</div>, document.body);
 }

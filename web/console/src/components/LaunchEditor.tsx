@@ -67,6 +67,22 @@ function LaunchSummaryOutput({ discovery, resource, id, notify, onEdit }: {
 }
 
 const directionLabels = { '': '双向', up: '仅上行', down: '仅下行' };
+const validationMessages: Record<string, string> = {
+  'lg-err-image': '请输入有效的 Docker 镜像名',
+  'lg-err-addr': '服务端没有此传输协议的默认地址，请填写地址和端口。',
+  'lg-err-host': '地址只填域名或 IP，端口和路径请填在各自的输入框里。',
+  'lg-err-port': '端口必须是 1–65535。',
+  'lg-err-number': '必须是整数。',
+  'lg-err-count': '必须是不小于 1 的整数。',
+  'lg-err-http': '所选传输协议不支持此 HTTP 版本。',
+  'lg-err-kinds': '所选协议不支持此 HTTP 传输方式。',
+  'lg-err-dirs': '方向必须为 bidi、up、down 或其逗号分隔组合。',
+  'lg-err-norelay': '此隧道禁止中继。',
+  'lg-err-key': '必须填写访问密钥。',
+  'lg-err-target': '隧道没有默认目标，必须填写目标。',
+  'lg-err-user': '用户名不能为空，也不能含冒号。',
+  'lg-err-dup-port': '本地端口重复。',
+};
 
 function LaunchForm({ core, data, save, notify }: {
   core: LaunchCore; data: AnyRecord; save?: (form: AnyRecord) => Promise<void>; notify: Notify;
@@ -204,7 +220,8 @@ function LaunchForm({ core, data, save, notify }: {
       onChange={event => change('asClient', event.target.checked)} /> {t('同时作为普通客户端')}</span></label>}
     <div className="editor-group">
       <h3>{t('生成结果')}</h3>
-      {errors.length > 0 && <ul role="alert">{errors.map(({ at, id }, index) => <li key={index}>{at} · {id}</li>)}</ul>}
+      {errors.length > 0 && <ul role="alert">{errors.map(({ at, id }, index) =>
+        <li key={index}><code>{at}</code> · {t(validationMessages[id] ?? id)}</li>)}</ul>}
       <p>{t('生成命令包含密钥，请妥善保管。')}</p>
       {[output.link, ...output.access].map((link, index) => <div className="row-actions" key={index}>
         <input aria-label={t(index ? '访问链接' : '连接链接')} readOnly value={link} />

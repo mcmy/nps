@@ -117,7 +117,7 @@ export default function RouteFields({ location, rewrite, preview, change }: {
 
 export function RoutePreview({ preview }: { preview: AnyRecord }) {
   const { t } = useI18n();
-  if (preview.error) return <p role="alert">{preview.error}</p>;
+  if (preview.error) return <p role="alert">{t(preview.error)}</p>;
   return <div className="route-preview">
     {preview.duplicate && <p role="alert">{t('已有相同规则')}</p>}
     {!!preview.place && <p>{t('生效顺序')} {preview.place} / {preview.total}</p>}

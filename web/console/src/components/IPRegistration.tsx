@@ -20,13 +20,14 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
     return () => controller.abort();
   }, [base, initialIP]);
   const [captcha, setCaptcha] = useState<{ id: string; url: string }>();
-  const [message, setMessage] = useState('');
+  const [feedback, setFeedback] = useState<{ message: string; ip?: string; until?: string }>();
   const [busy, setBusy] = useState(false);
   const [hours, setHours] = useState('0');
   const refreshCaptcha = useCallback(async () => {
     if (discovery.features.open_captcha) setCaptcha(await request(discovery.routes.captcha_new));
   }, [discovery.features.open_captcha, discovery.routes.captcha_new]);
-  useEffect(() => { void refreshCaptcha().catch(error => setMessage(error.message)); }, [refreshCaptcha]);
+  const showError = (error: Error) => setFeedback({ message: error.message });
+  useEffect(() => { void refreshCaptcha().catch(showError); }, [refreshCaptcha]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,10 +36,10 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
     for (const [key, value] of new FormData(event.currentTarget)) form.set(key, String(value));
     try {
       const result = await request(discovery.routes.ip_register, { method: 'POST', body: form });
-      setMessage([result.msg, result.ip, result.until].filter(Boolean).join(' · '));
-    } catch (error) { setMessage((error as Error).message); }
+      setFeedback({ message: result.msg, ip: result.ip, until: result.until });
+    } catch (error) { showError(error as Error); }
     finally {
-      await refreshCaptcha().catch(error => setMessage(error.message));
+      await refreshCaptcha().catch(showError);
       setBusy(false);
     }
   }
@@ -61,7 +62,7 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
       {captcha && <div className="field full"><label htmlFor="register-captcha">{t('图形验证码')}</label>
         <div className="captcha-row"><input type="hidden" name="captcha_id" value={captcha.id} />
           <input key={captcha.id} id="register-captcha" name="captcha" required />
-          <button type="button" onClick={() => void refreshCaptcha().catch(error => setMessage(error.message))}><img src={captcha.url} alt={t('换一张')} /></button>
+          <button type="button" onClick={() => void refreshCaptcha().catch(showError)}><img src={captcha.url} alt={t('换一张')} /></button>
         </div>
       </div>}
       <div className="page-actions">
@@ -70,11 +71,12 @@ export default function IPRegistration({ discovery, onClose, loginURL, initialIP
         {loginURL && <a className="btn" href={loginURL}>{t('返回控制台')}</a>}
       </div>
     </form>
-    <p role="status">{message}</p>
+    <p role="status">{feedback && [feedback.message && t(feedback.message), feedback.ip, feedback.until].filter(Boolean).join(' · ')}</p>
   </section></main>;
 }
 
 export function StandaloneIPRegistration() {
+  const { t } = useI18n();
   type Options = { open_captcha: boolean; login_url: string; ip: string };
   const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('nps-theme') === 'dark' ? 'dark' : 'light');
   const [options, setOptions] = useState<Options>();
@@ -91,5 +93,5 @@ export function StandaloneIPRegistration() {
     routes: { ip_register: base + '/ip/register', captcha_new: base + '/captcha/new' },
     features: options,
   }} loginURL={options.login_url} initialIP={options.ip} theme={theme}
-    onThemeChange={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} /> : <p role="status">{error}</p>;
+    onThemeChange={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} /> : <p role="status">{t(error)}</p>;
 }

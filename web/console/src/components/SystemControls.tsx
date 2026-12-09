@@ -163,7 +163,7 @@ export function GlobalSettings({ discovery, actions, notify }: ActionProps) {
         {exportLink}
       </form> : exportLink}
       <div role="status">{transferResult && <p className={`transfer-feedback ${transferResult.error ? 'error' : ''}`}>
-        {transferResult.error ? <AlertCircle /> : <CheckCircle2 />}{transferResult.message}
+        {transferResult.error ? <AlertCircle /> : <CheckCircle2 />}{t(transferResult.message)}
       </p>}</div>
     </section>}
     {confirm && <ConfirmDialog title={confirm.label} message={confirm.message} danger={false} busy={busy} onCancel={() => setConfirm(undefined)}

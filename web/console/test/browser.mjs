@@ -13,6 +13,7 @@ import { verifyLegacy, verifyTunnelModes, verifyResources } from './resources.mj
 import { verifyModernReview } from './review.mjs';
 import { verifyLocalProxy } from './local-proxy.mjs';
 import { verifyKeyboardFocus } from './focus.mjs';
+import { verifyLanguage } from './language.mjs';
 
 const binary = process.argv[2];
 const localProxyOnly = process.argv[3] === '--local-proxy';
@@ -79,6 +80,7 @@ async function verifyConsoles(browser, switchMode) {
   assert.equal((await visitor.request.get(registration + '/static/js/language.js')).status(), 404);
   await visitor.context().close();
   const resources = await verifyResources(browser, panel);
+  await verifyLanguage(browser, panel);
   await verifyTunnelModes(browser, panel, resources.clientID);
   await verifyModernReview(browser, panel);
   await verifyKeyboardFocus(browser, panel);

@@ -131,7 +131,7 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
       {actions.has('system:reload_shaping') && runtime.shaping && <button className="btn" disabled={operating || restartVersion !== null} onClick={() => setConfirm({ action: 'reload_shaping', label: '重载流量整形' })}>{t('重载流量整形')}</button>}
       {actions.has('system:update') && (runtime.allow_server_update || runtime.server_update_available) && <button className="btn" disabled={operating || restartVersion !== null}
         onClick={() => setConfirm({ action: 'update', label: runtime.server_update_available ? '更新服务端' : '检查更新' })}>{t(restartVersion !== null ? '等待服务重启' : runtime.server_update_available ? '更新服务端' : '检查更新')}</button>}
-      <span className={`poll-state ${pollError ? 'error' : live && discovery.session.is_admin ? 'ok' : ''}`} title={pollError || t(!discovery.session.is_admin ? '上次更新' : live ? '实时更新正常' : '自动刷新已暂停')}>{pollError ? <AlertTriangle size={14} /> : null}{updatedAt ? new Date(updatedAt).toLocaleTimeString() : t('连接中')}</span>
+      <span className={`poll-state ${pollError ? 'error' : live && discovery.session.is_admin ? 'ok' : ''}`} title={t(pollError || (!discovery.session.is_admin ? '上次更新' : live ? '实时更新正常' : '自动刷新已暂停'))}>{pollError ? <AlertTriangle size={14} /> : null}{updatedAt ? new Date(updatedAt).toLocaleTimeString(language === 'en' ? 'en' : undefined) : t('连接中')}</span>
       <RefreshControls auto={discovery.session.is_admin ? { running: live, toggle: () => setLive(value => !value) } : undefined}
         loading={loading} onRefresh={() => void load()} />
     </div></header>
