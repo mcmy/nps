@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const focused = element => element.evaluate(node => node === document.activeElement);
+const position = element => element.evaluate(node => {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  const body = node.closest('.drawer-body');
+  return { x, y, width, height, scroll: body.scrollTop };
+});
 const inDrawerView = element => element.evaluate(node => {
   const { left, right, top, bottom } = node.getBoundingClientRect();
   const body = node.closest('.drawer-body');
@@ -11,7 +16,7 @@ const inDrawerView = element => element.evaluate(node => {
 });
 
 export async function verifyFormDisclosure(browser, panel) {
-  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1040, height: 840 } });
+  const page = await browser.newPage({ locale: 'zh-CN', hasTouch: true, viewport: { width: 1040, height: 840 } });
   page.setDefaultTimeout(10_000);
   page.on('dialog', dialog => dialog.accept());
   const navigation = page.getByRole('navigation');
@@ -77,6 +82,7 @@ export async function verifyFormDisclosure(browser, panel) {
           await page.setViewportSize({ width, height: width === 375 ? 812 : 840 });
           await trigger.press('Enter');
           await tabs.waitFor();
+          await drawer.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
           const firstTab = tabs.getByRole('tab').first();
           const lastTab = tabs.getByRole('tab').last();
           const expandButton = button(drawer, expand);
@@ -90,31 +96,57 @@ export async function verifyFormDisclosure(browser, panel) {
           assert(await focused(lastTab));
           assert.equal(await lastTab.getAttribute('aria-selected'), 'true');
           assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
-          assert(await expandButton.evaluate(node => node.parentElement.matches('.resource-form > :last-child') &&
-            [...node.parentElement.parentElement.querySelectorAll('.tab-panel:not([hidden])')].every(panel =>
-              panel.getBoundingClientRect().bottom <= node.getBoundingClientRect().top)));
+          assert(await expandButton.evaluate(node => node.parentElement.previousElementSibling.getBoundingClientRect().bottom <=
+            node.getBoundingClientRect().top));
           await cancelButton.press('Shift+Tab');
           assert(await focused(expandButton));
           await page.waitForFunction(() => document.activeElement === document.elementFromPoint(
             document.activeElement.getBoundingClientRect().left + 4, document.activeElement.getBoundingClientRect().top + 4));
           assert(await inDrawerView(expandButton));
+          const anchor = await position(expandButton);
           await page.keyboard.press('Enter');
-          assert(await focused(visiblePanels.first().getByRole('heading').first()));
+          assert(await focused(collapseButton));
+          assert.deepEqual(await position(collapseButton), anchor);
           assert.equal(await collapseButton.getAttribute('aria-expanded'), 'true');
-          assert(await collapseButton.evaluate(node => node.getAttribute('aria-controls').split(' ').every(id => !document.getElementById(id).hidden)));
-          assert.equal(await tabs.count(), 0);
+          assert(await collapseButton.evaluate(node => node.getAttribute('aria-controls').split(' ').every(id => {
+            const panel = document.getElementById(id);
+            return !panel.hidden && panel.getBoundingClientRect().top >= node.getBoundingClientRect().bottom;
+          })));
+          assert.equal(await lastTab.getAttribute('aria-selected'), 'true');
+          assert.equal(await visiblePanels.first().getAttribute('id'), await lastTab.getAttribute('aria-controls'));
           assert.equal(await visiblePanels.count(), await groupPanels.count());
           assert.equal(await field.inputValue(), 'disclosure-draft.example');
-          await cancelButton.press('Shift+Tab');
-          assert(await focused(collapseButton));
-          assert(await inDrawerView(collapseButton));
           await page.keyboard.press('Space');
           assert(await focused(expandButton));
           assert(await inDrawerView(expandButton));
+          assert.deepEqual(await position(expandButton), anchor);
           assert.equal(await expandButton.getAttribute('aria-expanded'), 'false');
           assert.equal(await visiblePanels.count(), 1);
           assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
+          const clickAtAnchor = () => {
+            const x = anchor.x + anchor.width / 2;
+            const y = anchor.y + anchor.height / 2;
+            return width === 375 ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+          };
+          await clickAtAnchor();
+          await collapseButton.waitFor();
+          assert.deepEqual(await position(collapseButton), anchor);
+          await clickAtAnchor();
+          await expandButton.waitFor();
+          assert.deepEqual(await position(expandButton), anchor);
+          assert.equal(await expandButton.getAttribute('aria-expanded'), 'false');
+          assert.equal(await visiblePanels.count(), 1);
           assert.equal(await field.inputValue(), 'disclosure-draft.example');
+          await firstTab.press('Enter');
+          assert.equal(await firstTab.getAttribute('aria-selected'), 'true');
+          assert.equal(await firstTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
+          assert.equal(await field.inputValue(), 'disclosure-draft.example');
+          await expandButton.click();
+          await lastTab.click();
+          assert.equal(await lastTab.getAttribute('aria-selected'), 'true');
+          assert.equal(await visiblePanels.first().getAttribute('id'), await lastTab.getAttribute('aria-controls'));
+          await collapseButton.click();
+          assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
           await page.keyboard.press('Escape');
           await drawer.waitFor({ state: 'detached' });
           assert(await focused(trigger));

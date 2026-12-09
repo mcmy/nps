@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
 import { useDraft, useSaveShortcut } from '../lib/draft';
@@ -252,15 +252,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
   };
   const groupNames = groupOrder[resource].filter(name => groups.has(name));
   const activeGroup = groupNames.includes(group) ? group : '基础';
-  const additionalPanels = groupNames.map((name, index) => name === activeGroup ? '' : `${formID}-panel-${index}`).filter(Boolean);
-  function toggleGroups(event: MouseEvent<HTMLButtonElement>) {
-    const button = event.currentTarget;
-    flushSync(() => setExpandAll(!expandAll));
-    // Start at the first revealed group, or return to the control below the restored group.
-    const target = expandAll ? button : document.getElementById(additionalPanels[0])?.querySelector<HTMLElement>('h3');
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'nearest' });
-  }
+  const additionalGroups = groupNames.filter(name => name !== activeGroup);
   const renderField = (field: Field) => {
     const name = field.key;
     const value = values?.[name] ?? '';
@@ -348,8 +340,8 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       const invalid = (event.target as HTMLElement).closest<HTMLElement>('[data-editor-group]')?.dataset.editorGroup;
       if (!expandAll && invalid && invalid !== activeGroup) flushSync(() => setGroup(invalid));
     }}>
-      <fieldset className={`editor-fields resource-form ${expandAll ? 'expanded' : ''}`} disabled={busy} aria-busy={busy}>
-      {!expandAll && groupNames.length > 0 && <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
+      <fieldset className="editor-fields resource-form" disabled={busy} aria-busy={busy}>
+      {groupNames.length > 0 && <div className="tabs" role="tablist" aria-label={t('表单分组')} onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         const index = groupNames.indexOf(activeGroup);
         event.preventDefault();
@@ -360,41 +352,46 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       }}>{groupNames.map((name, index) => <button className={`tab ${activeGroup === name ? 'active' : ''}`}
         type="button" role="tab" id={`${formID}-tab-${index}`} aria-controls={`${formID}-panel-${index}`}
         key={name} aria-selected={activeGroup === name} tabIndex={activeGroup === name ? 0 : -1} onClick={() => setGroup(name)}>{t(name)}</button>)}</div>}
-      {groupNames.map((name, index) => <div className="tab-panel" role={expandAll ? undefined : 'tabpanel'} id={`${formID}-panel-${index}`}
-        aria-labelledby={expandAll ? undefined : `${formID}-tab-${index}`} key={name} hidden={!expandAll && activeGroup !== name} data-editor-group={name}>
-        {expandAll && <h3 tabIndex={-1}>{t(name)}</h3>}
-        <div className="form-grid">
-          {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? t(fieldError.message) : undefined} actions={actions} value={values.client_id}
-            managed={values.type === 'clientlink'} label={values.type === 'clientlink' ? '客户端 A（监听端）' : undefined}
-            initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
-          {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
-          {name === 'TLS' && tls && <SinglePicker field name="https_mode" label={t('HTTPS 模式')} value={values.https_mode}
-            options={[{ value: 'proxy', label: t('HTTPS 反向代理') }, { value: 'offload', label: t('TLS 卸载') }, { value: 'passthrough', label: t('TLS 透传') }]}
-            onChange={mode => set('https_mode', mode)} />}
-          {name === 'TLS' && certificate && <SinglePicker field name="cert_mode" label={t('证书来源')} value={values.cert_mode}
-            options={[{ value: 'default', label: t('默认服务器证书') }, { value: 'auto', label: t('自动申请证书') }, { value: 'upload', label: t('自定义证书') }]}
-            onChange={mode => setValues(previous => ({ ...previous, cert_mode: mode, ...(mode === 'upload' ? {} : { cert_file: '', key_file: '' }) }))} />}
-          {groups.get(name)?.map(renderField)}
-        </div>
-      {name === '请求处理' && <section className="route-preview-section">
-        <div className="route-preview-input">
-          <label className="field">{t('预览路径')}<textarea value={samples} onChange={event => setSamples(event.target.value)} rows={2} placeholder={t('留空使用示例，每行可输入一个路径')} /></label>
-          <button type="button" className="btn" disabled={busy} onClick={() => void refreshPreview()}>{t('预览路由')}</button>
-        </div>
-        {preview && <RoutePreview preview={preview} />}
-      </section>}
-      {name === 'TLS' && suggestion && suggestionHost && <div className="row-actions">
-        <span>{t('可复用的证书')} · {suggestion.source_host} {suggestion.source_location}</span>
-        <button type="button" className="btn" disabled={busy} onClick={reuseCertificate}>{t('复用证书')}</button>
-      </div>}
-      </div>)}
-      {additionalPanels.length > 0 && <div className="form-group-actions">
-        <button type="button" className="link-btn" aria-expanded={expandAll} aria-controls={additionalPanels.join(' ')}
-          onClick={toggleGroups}>
-          {t(expandAll ? '收起' : '展开')}
-          {expandAll ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-        </button>
-      </div>}
+      {[activeGroup, 'disclosure', ...additionalGroups].map(name => {
+        if (name === 'disclosure') return additionalGroups.length > 0 && <div className="form-group-actions" key={name}>
+          <button type="button" className="link-btn" aria-expanded={expandAll}
+            aria-controls={additionalGroups.map(group => `${formID}-panel-${groupNames.indexOf(group)}`).join(' ')}
+            onClick={() => setExpandAll(value => !value)}>
+            {t(expandAll ? '收起' : '展开')}
+            {expandAll ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+          </button>
+        </div>;
+        const extra = name !== activeGroup;
+        const index = groupNames.indexOf(name);
+        return <div className="tab-panel" role={extra && expandAll ? 'region' : 'tabpanel'} id={`${formID}-panel-${index}`}
+          aria-labelledby={`${formID}-tab-${index}`} key={name} hidden={extra && !expandAll} data-editor-group={name}>
+          {extra && <h3>{t(name)}</h3>}
+          <div className="form-grid">
+            {name === '基础' && resource !== 'clients' && <ClientPicker field error={fieldError?.name === 'client_id' ? t(fieldError.message) : undefined} actions={actions} value={values.client_id}
+              managed={values.type === 'clientlink'} label={values.type === 'clientlink' ? '客户端 A（监听端）' : undefined}
+              initial={currentClient} onChange={value => set('client_id', value)} onError={notify} />}
+            {name === '请求处理' && <RouteFields location={values.location} rewrite={values.path_rewrite} preview={preview} change={set} />}
+            {name === 'TLS' && tls && <SinglePicker field name="https_mode" label={t('HTTPS 模式')} value={values.https_mode}
+              options={[{ value: 'proxy', label: t('HTTPS 反向代理') }, { value: 'offload', label: t('TLS 卸载') }, { value: 'passthrough', label: t('TLS 透传') }]}
+              onChange={mode => set('https_mode', mode)} />}
+            {name === 'TLS' && certificate && <SinglePicker field name="cert_mode" label={t('证书来源')} value={values.cert_mode}
+              options={[{ value: 'default', label: t('默认服务器证书') }, { value: 'auto', label: t('自动申请证书') }, { value: 'upload', label: t('自定义证书') }]}
+              onChange={mode => setValues(previous => ({ ...previous, cert_mode: mode, ...(mode === 'upload' ? {} : { cert_file: '', key_file: '' }) }))} />}
+            {groups.get(name)?.map(renderField)}
+          </div>
+          {name === '请求处理' && <section className="route-preview-section">
+            <div className="route-preview-input">
+              <label className="field">{t('预览路径')}<textarea value={samples} onChange={event => setSamples(event.target.value)} rows={2} placeholder={t('留空使用示例，每行可输入一个路径')} /></label>
+              <button type="button" className="btn" disabled={busy} onClick={() => void refreshPreview()}>{t('预览路由')}</button>
+            </div>
+            {preview && <RoutePreview preview={preview} />}
+          </section>}
+          {name === 'TLS' && suggestion && suggestionHost && <div className="row-actions">
+            <span>{t('可复用的证书')} · {suggestion.source_host} {suggestion.source_location}</span>
+            <button type="button" className="btn" disabled={busy} onClick={reuseCertificate}>{t('复用证书')}</button>
+          </div>}
+        </div>;
+      })}
       </fieldset>
     </form>}
   </Drawer>;
