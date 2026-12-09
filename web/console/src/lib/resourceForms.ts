@@ -92,7 +92,7 @@ const tunnel: Field[] = [
   { key: 'link_protocol', label: '监听协议', path: 'LinkProtocol', modes: ['clientlink'], options: ['tcp', 'udp', 'all'] },
   { key: 'link_mode', label: '连接方式', path: 'LinkMode', modes: ['clientlink'], options: ['auto', 'relay', 'direct'] },
   { ...combinedRate, modes: [...listenerModes, 'secret'] },
-  { key: 'link_rate_limit', label: '中转双向合计上限（KiB/s）', path: 'LinkRateLimit', modes: ['clientlink'], numeric: true, group: '配额' },
+  { key: 'link_rate_limit', label: '中转双向合计上限（KiB/s）', path: 'LinkRateLimit', modes: ['clientlink'], numeric: true, group: '配额', feature: 'allow_rate_limit', admin: true },
   ...grouped('路由', [
     { key: 'target_type', label: '目标协议', path: 'TargetType', options: ['all', 'tcp', 'udp'], modes: ['secret'] },
     { key: 'no_relay', label: '中继策略', path: 'NoRelay', options: yesNo, modes: ['secret'] },

@@ -150,7 +150,14 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
         body.enable_http = '0';
         body.enable_socks5 = '0';
       }
-      if (resource === 'tunnels' && body.type === 'clientlink') body.port = body.link_port;
+      if (resource === 'tunnels' && body.type === 'clientlink') {
+        body.port = body.link_port;
+        if (!discovery.features.allow_rate_limit) {
+          delete body.link_rate_limit;
+          delete body.upload_limit;
+          delete body.download_limit;
+        }
+      }
       delete body.link_port;
       if (!editing) delete body.flow_reset;
       const result = await actionRequest(actions, resource, editing ? 'update' : 'create', editing ? { id: tool.id } : {}, body);

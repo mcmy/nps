@@ -29,8 +29,7 @@ func (c rateInputContext) SessionValue(k string) any {
 }
 
 func TestIndexRateLimitInputsAndFeaturePolicy(t *testing.T) {
-	// Like client rate_limit, allow_rate_limit controls presentation; it does
-	// not strip submitted limits or grant administrator privileges.
+	// Ordinary tunnel and host inputs keep their existing rate limit semantics.
 	for _, enabled := range []bool{false, true} {
 		for _, admin := range []bool{false, true} {
 			cfg := &servercfg.Snapshot{Feature: servercfg.FeatureConfig{AllowRateLimit: enabled}}
@@ -43,6 +42,18 @@ func TestIndexRateLimitInputsAndFeaturePolicy(t *testing.T) {
 			if ti.IsAdmin != admin || hi.IsAdmin != admin {
 				t.Fatal("admin changed")
 			}
+		}
+	}
+}
+
+func TestClientLinkRateInputPolicy(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg := &servercfg.Snapshot{Feature: servercfg.FeatureConfig{AllowRateLimit: enabled}}
+		input := tunnelInput(rateInputContext{admin: true, values: map[string]string{
+			"link_rate_limit": "0", "upload_limit": "25",
+		}}, cfg)
+		if input.KeepLinkRate == enabled || input.KeepLinkUpload == enabled || !input.KeepLinkDownload {
+			t.Fatalf("allow_rate_limit=%v: unexpected preserve flags: %+v", enabled, input)
 		}
 	}
 }
@@ -152,6 +163,7 @@ func (s *rateListService) ListTunnels(webservice.TunnelListInput) ([]*model.Tunn
 func (s *rateListService) ListHosts(webservice.HostListInput) ([]*model.Host, int) {
 	return []*model.Host{s.host}, 18
 }
+func (s *rateListService) GetTunnel(int) (*model.Tunnel, error) { return s.tunnel, nil }
 func (s *rateListService) ClearTunnel(id int, mode string) error {
 	s.clearID = id
 	s.clearMode = mode
@@ -192,8 +204,9 @@ func TestIndexRateListHandlers(t *testing.T) {
 }
 
 func TestIndexRateClearHandlers(t *testing.T) {
-	s := &rateListService{}
-	app := &App{Services: webservice.Services{Index: s}}
+	s := &rateListService{tunnel: &model.Tunnel{Mode: "tcp"}}
+	cfg := &servercfg.Snapshot{}
+	app := &App{Services: webservice.Services{Index: s}, ConfigProvider: func() *servercfg.Snapshot { return cfg }}
 	for _, mode := range []string{"upload_limit", "download_limit"} {
 		for _, handler := range []func(Context){app.ClearTunnel, app.ClearHost} {
 			c := &rateResponseContext{values: map[string]string{"id": "42", "mode": mode}}
@@ -203,6 +216,24 @@ func TestIndexRateClearHandlers(t *testing.T) {
 			}
 			if c.response.(StatusMessageResponse).Status != 1 {
 				t.Fatalf("response=%+v", c.response)
+			}
+		}
+	}
+}
+
+func TestClientLinkRateClearPolicy(t *testing.T) {
+	s := &rateListService{tunnel: &model.Tunnel{Mode: model.ModeClientLink}}
+	cfg := &servercfg.Snapshot{}
+	app := &App{Services: webservice.Services{Index: s}, ConfigProvider: func() *servercfg.Snapshot { return cfg }}
+	for _, enabled := range []bool{false, true} {
+		cfg.Feature.AllowRateLimit = enabled
+		for _, mode := range []string{"upload_limit", "download_limit", "flow"} {
+			s.clearMode = ""
+			c := &rateResponseContext{values: map[string]string{"id": "42", "mode": mode}}
+			app.ClearTunnel(c)
+			want := enabled || mode == "flow"
+			if (c.response.(StatusMessageResponse).Status == 1) != want || (s.clearMode == mode) != want {
+				t.Fatalf("allow_rate_limit=%v with mode %q: response=%+v, cleared=%q", enabled, mode, c.response, s.clearMode)
 			}
 		}
 	}

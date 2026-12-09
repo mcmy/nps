@@ -320,13 +320,13 @@
                                 </div>
                             </div>
                             {{end}}
+                            {{if eq true .allow_rate_limit}}
                             {{if .isAdmin}}
                             <div class="form-group" id="link_rate_limit">
                                 <label class="control-label font-bold" for="link_rate_limit_input" langtag="word-clientlink-rate"></label>
                                 <div class="col-sm-12"><input class="form-control" id="link_rate_limit_input" name="link_rate_limit" type="number" min="0" step="1" value="{{.t.LinkRateLimit}}"></div>
                             </div>
                             {{end}}
-                            {{if eq true .allow_rate_limit}}
                             <div class="form-group" id="combined_rate_limit">
                                 <label class="control-label font-bold" for="combined_rate_limit_input" langtag="word-combinedratelimit"></label>
                                 <div class="col-sm-12">

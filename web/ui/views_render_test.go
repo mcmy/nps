@@ -24,11 +24,18 @@ func TestManagedClientLinkClassicForms(t *testing.T) {
 		Target: &model.Target{}, Flow: &model.Flow{}, LinkClientID: 2, ServerIp: "127.0.0.1",
 		Port: 18000, LinkTargetPort: 18001, LinkProtocol: "udp", LinkMode: "direct"}
 	for _, form := range []string{"index/add.html", "index/edit.html"} {
-		data := map[string]any{"t": task, "isAdmin": true, "name": model.ModeClientLink, "type": model.ModeClientLink}
-		page := renderView(t, form, data)
-		for _, key := range []string{"client_id", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode", "link_rate_limit"} {
-			if !strings.Contains(page, `name="`+key+`"`) {
-				t.Errorf("%s missing %s", form, key)
+		for _, enabled := range []bool{false, true} {
+			data := map[string]any{"t": task, "isAdmin": true, "name": model.ModeClientLink, "type": model.ModeClientLink, "allow_rate_limit": enabled}
+			page := renderView(t, form, data)
+			for _, key := range []string{"client_id", "link_listen_ip", "link_client_id", "link_target_port", "link_protocol", "link_mode"} {
+				if !strings.Contains(page, `name="`+key+`"`) {
+					t.Errorf("%s allow_rate_limit=%v: missing %s", form, enabled, key)
+				}
+			}
+			for _, key := range []string{"link_rate_limit", "upload_limit", "download_limit"} {
+				if strings.Contains(page, `name="`+key+`"`) != enabled {
+					t.Errorf("%s allow_rate_limit=%v: unexpected visibility for %s", form, enabled, key)
+				}
 			}
 		}
 	}

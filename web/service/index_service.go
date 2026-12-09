@@ -87,6 +87,9 @@ type TunnelInput struct {
 	Access         AccessListInput
 	// KeepCombinedRate preserves a limit omitted by an existing edit form.
 	KeepCombinedRate bool
+	// A client link keeps each omitted rate on edit, including when rate inputs
+	// are disabled. A new client link starts with no limits for those fields.
+	KeepLinkRate, KeepLinkUpload, KeepLinkDownload bool
 	// PortSpec is the port field as submitted when adding; a range such as
 	// 8000-8100,9000 opens one tunnel per port (AddTunnels). Empty or a
 	// plain value is the single port Tunnel.Port holds.
@@ -334,18 +337,25 @@ func applyTunnelForm(tunnel, form *model.Tunnel, input TunnelInput, clientID int
 	tunnel.DestAclRules = destRules
 	tunnel.SetHealthCheck(formHealthCheck(form.HealthConfig))
 	tunnel.SetMaxConn(form.MaxConn)
-	combined := form.CombinedRateLimit
-	if input.KeepCombinedRate {
-		combined = tunnel.CombinedRateLimit
-	}
+	upload, download, combined := form.UploadLimit, form.DownloadLimit, form.CombinedRateLimit
 	if tunnel.Mode == model.ModeClientLink {
 		combined = 0
+		if input.KeepLinkUpload {
+			upload = tunnel.UploadLimit
+		}
+		if input.KeepLinkDownload {
+			download = tunnel.DownloadLimit
+		}
+	} else if input.KeepCombinedRate {
+		combined = tunnel.CombinedRateLimit
 	}
-	tunnel.SetCombinedRateLimits(form.UploadLimit, form.DownloadLimit, combined)
+	tunnel.SetCombinedRateLimits(upload, download, combined)
 	if tunnel.Mode == model.ModeClientLink {
 		tunnel.Target = &model.Target{TargetStr: "127.0.0.1:" + strconv.Itoa(tunnel.LinkTargetPort)}
 		tunnel.Password = ""
-		tunnel.SetClientLinkRate(form.LinkRateLimit)
+		if !input.KeepLinkRate {
+			tunnel.SetClientLinkRate(form.LinkRateLimit)
+		}
 	} else {
 		tunnel.LinkClientID, tunnel.LinkTargetPort, tunnel.LinkProtocol, tunnel.LinkMode = 0, 0, "", ""
 		tunnel.SetClientLinkRate(0)
