@@ -20,6 +20,7 @@ func (t *Tunnel) IsRateOnlyEdit(other *Tunnel) bool {
 		c.UploadLimit, c.DownloadLimit, c.LinkRateLimit = 0, 0, 0
 		c.Client = nil
 		c.IsHttp, c.RunStatus, c.NowConn = false, false, 0
+		c.TargetType = NormalizeTargetType(c.TargetType)
 		health := c.HealthCheck()
 		c.HealthConfig = &health
 		if c.Flow != nil {

@@ -43,6 +43,8 @@ func TestTunnelRateOnlyEditKeepsListener(t *testing.T) {
 	}
 	listener, _ := s.tasks.Load(task.Id)
 	edited := task.Clone()
+	// Ordinary tunnel forms omit target_type. The store defaults it to all.
+	edited.TargetType = ""
 	edited.SetRateLimits(64, 128)
 	if err := s.ReplaceTunnel(task, edited, func() error { return db.UpdateTask(edited) }); err != nil {
 		t.Fatal(err)
