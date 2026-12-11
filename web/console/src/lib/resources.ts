@@ -104,12 +104,13 @@ export const resourceSpecs: Record<ResourceSpec['resource'], ResourceSpec> = {
   hosts: {
     resource: 'hosts', title: '域名代理', description: '管理 HTTP/HTTPS 域名、证书和请求改写',
     columns: [
-      { key: 'id', label: 'ID', kind: 'id' }, { key: 'host', label: '域名', kind: 'title' },
-      { key: 'scheme', label: '协议', kind: 'mode' }, { key: 'client_id', label: '客户端', kind: 'client' },
       { key: 'location', label: '匹配路径', kind: 'mono' },
-      { key: 'target', label: '目标', kind: 'mono' }, { key: 'is_close', label: '启用状态', kind: 'inverseOnline' }, connected,
-      { key: 'now_rate_total_bps', label: '实时速率', kind: 'bytes' }, { key: 'service_total_bytes', label: '累计流量', kind: 'bytes' },
-      ...optional(expiry, connections, ...quotas, ...directionalLimits),
+      { key: 'target', label: '目标', kind: 'mono' }, { key: 'client_id', label: '客户端', kind: 'client' },
+      { key: 'is_close', label: '启用状态', kind: 'inverseOnline' },
+      ...optional({ key: 'id', label: 'ID', kind: 'id' }, { key: 'host', label: '域名', kind: 'title' },
+        { key: 'scheme', label: '协议', kind: 'mode' }, connected,
+        { key: 'now_rate_total_bps', label: '实时速率', kind: 'bytes' }, { key: 'service_total_bytes', label: '累计流量', kind: 'bytes' },
+        expiry, connections, ...quotas, ...directionalLimits),
     ],
   },
 };

@@ -1,7 +1,7 @@
-import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, ExternalLink, GripVertical, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Edit3, ExternalLink, GripVertical, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
-import { copyText } from '../lib/clipboard';
+import CopyButton from './CopyButton';
 import { creatableTunnelModes, pipeColumns, proxyMode, tunnelModeOptions, type ResourceSpec, type ResourceColumn } from '../lib/resources';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery, ResourceList } from '../lib/types';
@@ -60,6 +60,15 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     const available = spec.columns.map(column => column.key);
     try {
       const stored = JSON.parse(localStorage.getItem('nps-columns-' + spec.resource) || 'null');
+      // Earlier host defaults spread one rule across ten columns. Keep any
+      // additional columns the user chose when adopting the compact defaults.
+      if (spec.resource === 'hosts' && stored && stored.version !== 2) {
+        const previous = Array.isArray(stored) ? stored : stored.keys;
+        const oldDefaults = ['id', 'host', 'scheme', 'client_id', 'location', 'target', 'is_close', 'client_connected', 'now_rate_total_bps', 'service_total_bytes'];
+        if (Array.isArray(previous) && oldDefaults.every(key => previous.includes(key))) {
+          return [...defaults, ...available.filter(key => previous.includes(key) && !oldDefaults.includes(key))];
+        }
+      }
       const keys = Array.isArray(stored) ? [...stored, ...spec.resource === 'tunnels' ? ['status', 'client_connected'] :
         spec.resource === 'hosts' ? ['client_connected'] : []] : stored?.keys;
       const valid = Array.isArray(keys) ? available.filter(key => keys.includes(key)) : [];
@@ -170,7 +179,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 5000);
     return () => window.clearInterval(timer);
   }, [live, load, refreshing, tool, details, qrClient, confirm]);
-  useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify({ keys: columnKeys })); }, [columnKeys, spec.resource]);
+  useEffect(() => { localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify({ keys: columnKeys, version: 2 })); }, [columnKeys, spec.resource]);
   useEffect(() => {
     if (!locateID || loading || tool || details) return;
     const row = document.getElementById(`resource-${locateID}`);
@@ -303,9 +312,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   }
 
   function copy(label: string, value: unknown) {
-    return value ? <button className="icon-btn" title={t(label)} aria-label={t(label)} onClick={() => {
-      void copyText(String(value)).then(() => notify(t('已复制'))).catch(error => notify(t(error.message), 'error'));
-    }}><Copy /></button> : null;
+    return value ? <CopyButton label={label} value={String(value)} notify={notify} /> : null;
   }
 
   function ask(item: AnyRecord, action: string) {
@@ -345,6 +352,9 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     setSelected(next);
   }
   const pingable = items.filter(item => item.is_connect && resourceID(item) > 0);
+  const pingBusy = pingable.some(item => pingResults[resourceID(item)] === '…');
+  const showConnection = columns.some(column => column.key === 'is_connect');
+  const showHostConnection = columns.some(column => column.key === 'client_connected');
 
   return <div className={`page-enter resource-page resource-${spec.resource}`}>
     <header className="page-header"><div><h1>{t(spec.title)}</h1><p>{t(spec.description)}</p></div><div className="page-actions">
@@ -357,20 +367,22 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       <ColumnPicker columns={spec.columns} visible={columnKeys}
         onChange={(key, checked) => setColumnKeys(keys => checked ? [...keys, key] : keys.filter(value => value !== key))} />
       {spec.resource === 'clients' && has('clear') && <button className="btn" onClick={() => ask({ id: 0, remark: t('全部客户端') }, 'clear')}><RotateCcw />{t('全部重置流量')}</button>}
-      {clientManagement && has('ping') && <button className="btn" disabled={!pingable.length || pingable.some(item => pingResults[resourceID(item)] === '…')}
-        onClick={() => void Promise.all(pingable.map(ping))}><Activity />{t('测试可见客户端')}</button>}
+      {clientManagement && has('ping') && <button className="icon-btn" title={t('测试可见客户端')} aria-label={t('测试可见客户端')}
+        aria-busy={pingBusy} disabled={!pingable.length || pingBusy}
+        onClick={() => void Promise.all(pingable.map(ping))}><Activity className={pingBusy ? 'spin' : undefined} /></button>}
       {spec.resource === 'hosts' && has('match') && <button className="icon-btn" title={t('路由命中测试')} aria-label={t('路由命中测试')} onClick={() => { setRouteHost(''); setTool({ kind: 'routes' }); }}><Search /></button>}
       {has('create') && <button className="btn primary" onClick={() => openEditor({ kind: 'create', mode: spec.resource === 'tunnels' ? createMode : undefined, clientID: clientFilter })}><Plus />{t('新增')}</button>}
     </div></header>
-    {traffic && discovery.session.is_admin && <details className="panel traffic-panel"><summary><ChevronDown />{t('服务端转发流量')}<span>{formatBytes(traffic.in + traffic.out)}</span></summary>
-      <dl className="detail-grid">
+    {traffic && discovery.session.is_admin && <section className="panel traffic-panel" aria-label={t('服务端转发流量')}>
+      <header><strong>{t('服务端转发流量')}</strong><span>{t('全部客户端')}</span></header>
+      <dl className="traffic-metrics">
         <DetailRow label={t('接收')} value={`${formatBytes(traffic.in)} · ${formatBytes(traffic.inBps)}/s`} />
         <DetailRow label={t('发送')} value={`${formatBytes(traffic.out)} · ${formatBytes(traffic.outBps)}/s`} />
         <DetailRow label={t('累计流量')} value={formatBytes(traffic.in + traffic.out)} />
         <DetailRow label={t('服务端实际流量')} value={formatBytes((traffic.in + traffic.out) * 2)} />
         <DetailRow label={t('全局速率上限')} value={traffic.limit ? formatBytes(traffic.limit) + '/s' : t('无限制')} />
       </dl>
-    </details>}
+    </section>}
     <div className="toolbar"><div className="search"><Search /><input ref={searchInput} value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} aria-label={language === 'en' ? `Search ${t(spec.title).toLowerCase()}` : `搜索${spec.title}`} /></div>
       {(spec.resource === 'tunnels' || spec.resource === 'hosts') && <ClientPicker actions={actions} value={clientFilter}
         fallback={hostClients.map(client => ({ value: String(client.id), label: client.remark ? `${client.id} · ${client.remark}` : String(client.id) }))}
@@ -421,6 +433,13 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           const routeLink = site && siteURL(site, item.scheme, network, item.location);
           const tunnelLinks = spec.resource === 'tunnels' ? tunnelTestLinks(item, network.ip) : [];
           const expanded = expandedClients.has(item.id);
+          const result = pingResults[resourceID(item)];
+          const testing = result === '…';
+          const latency = has('ping') && item.is_connect && resourceID(item) > 0 && <span className="client-latency">
+            <span role="status">{result || '—'}</span>
+            <button className="icon-btn" title={t('测试延迟')} aria-label={t('测试延迟')} aria-busy={testing} disabled={testing}
+              onClick={() => void ping(item)}><Activity className={testing ? 'spin' : undefined} /></button>
+          </span>;
           return <Fragment key={item.mode === 'service' ? `${item.client_id}/${item.service_kind}/${item.service_name}` : item.id}><tr id={`resource-${item.id}`} className={dragged >= 0 && peer >= 0 ? 'route-drop-target' : undefined} tabIndex={-1}
             onDragOver={peer >= 0 ? event => {
               if (event.dataTransfer.types.includes(routeDragType)) event.preventDefault();
@@ -433,13 +452,18 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
               if (source >= 0 && peer !== source) void alterRoute('move', sourceID, { dir: peer < source ? 'up' : 'down' }, Math.abs(peer - source));
             } : undefined}>
           {canBatch && <td className="select-cell"><input type="checkbox" aria-label={`${t('选择')} #${item.id}`} disabled={!mutable(item)} checked={selected.has(Number(item.id))} onChange={event => { const next = new Set(selected); event.target.checked ? next.add(Number(item.id)) : next.delete(Number(item.id)); setSelected(next); }} /></td>}
-          {columns.map((column, index) => <td key={column.key} className={column.key === 'location' ? 'route-path-cell' : undefined}>{spec.resource === 'clients' && index === 0
+          {columns.map((column, index) => <td key={column.key} data-field={column.key} data-label={t(column.label)} className={column.key === 'location' ? 'route-path-cell' : undefined}>{spec.resource === 'clients' && index === 0
             ? <div className="client-cell"><button className="icon-btn client-expand" aria-label={t(expanded ? '收起客户端信息' : '展开客户端信息')}
                 aria-expanded={expanded} aria-controls={`client-info-${item.id}`} onClick={() => setExpandedClients(current => {
                   const next = new Set(current);
                   if (expanded) next.delete(item.id); else next.add(item.id);
                   return next;
                 })}><ChevronDown /></button>{renderCell(item, column.key, column.kind, t)}</div>
+            : spec.resource === 'hosts' && column.key === 'location' ? <div className="host-rule"><strong className="mono">{item.location || '/'}</strong><div className="cell-sub">#{item.id} · {item.scheme}{item.remark ? ` · ${item.remark}` : ''}</div></div>
+            : spec.resource === 'hosts' && column.key === 'is_close' ? <div className="host-state">{renderCell(item, column.key, column.kind, t)}{!showHostConnection && renderCell(item, 'client_connected', 'connection', t)}</div>
+            : spec.resource === 'clients' && column.key === 'is_connect' ? <div className="client-connection">{renderCell(item, column.key, column.kind, t)}
+                {latency}
+              </div>
             : renderCell(item, column.key, column.kind, t)}</td>)}<td className="resource-actions"><div className="row-actions">
         <button className="icon-btn" title={t('查看详情')} aria-label={t('查看详情')} onClick={() => void openItem(item)}><Eye /></button>
         {has('update') && (mutable(item) || localClient(item)) && <button className="icon-btn" title={t('编辑')} aria-label={t('编辑')} onClick={() => openEditor({ kind: 'edit', id: item.id })}><Edit3 /></button>}
@@ -471,8 +495,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           {copy('复制验证密钥', !item.client?.no_store && item.client?.verify_key)}
           {tunnelLinks.map(({ href, label }) => <a key={href} className="btn" href={href} target="_blank" rel="noreferrer">{t(label)}</a>)}
         </>}
-        {has('ping') && item.is_connect && resourceID(item) > 0 && <button className="btn" title={t('测试延迟')} aria-label={t('测试延迟')} disabled={pingResults[resourceID(item)] === '…'} onClick={() => void ping(item)}>
-          <Activity />{pingResults[resourceID(item)] || ''}</button>}
+        {!showConnection && latency}
         {(mutable(item) || localClient(item)) && has('clear') && <button className="icon-btn" title={t('重置流量')} aria-label={t('重置流量')} onClick={() => ask(item, 'clear')}><RotateCcw /></button>}
         {mutable(item) && has('start') && has('stop') && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停止' : '启动')} aria-label={t(isEnabled(item, spec.resource) ? '停止' : '启动')} onClick={() => ask(item, isEnabled(item, spec.resource) ? 'stop' : 'start')}>{isEnabled(item, spec.resource) ? <Square /> : <Play />}</button>}
         {canChangeStatus(item) && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
@@ -681,8 +704,7 @@ function ResourceConfiguration({ item, spec, discovery, notify }: {
     {rows.filter(([, value]) => value != null && value !== '').map(([label, value]) => {
       const text = Array.isArray(value) ? value.join(', ') || '—' : String(value);
       return <DetailRow key={label} label={t(label)} value={<span className="detail-value">{text}
-        {copyLabels[label] && <button className="icon-btn" title={t(copyLabels[label])} aria-label={t(copyLabels[label])}
-          onClick={() => void copyText(text).then(() => notify(t('已复制'))).catch(error => notify(error.message, 'error'))}><Copy /></button>}
+        {copyLabels[label] && <CopyButton label={copyLabels[label]} value={text} notify={notify} />}
       </span>} />;
     })}
   </dl></section>;

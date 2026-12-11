@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { flushSync } from 'react-dom';
 import { actionRequest, pageData } from '../lib/api';
 import { useDraft, useSaveShortcut } from '../lib/draft';
-import { copyText } from '../lib/clipboard';
+import CopyButton from './CopyButton';
 import { fieldOptionLabel, fieldValue, resourceFields, visibleField, type Field, type Resource } from '../lib/resourceForms';
 import { proxyMode, tunnelModeDetails } from '../lib/resources';
 import { useI18n } from '../lib/i18n';
@@ -290,8 +290,7 @@ export default function ResourceEditor({ tool, resource, actions, discovery, not
       {error && <small className="field-error" role="alert" id={errorID}>{error}</small>}
       {value && <div className="row-actions">
         <a className="btn" href={registrationURL} target="_blank" rel="noreferrer">{t('登记链接')}</a>
-        <button className="btn" type="button" onClick={() => void copyText(new URL(registrationURL, location.href).href)
-          .then(() => notify(t('已复制'))).catch(error => notify(t(error.message), 'error'))}>{t('复制登记链接')}</button>
+        <CopyButton label="复制登记链接" value={new URL(registrationURL, location.href).href} notify={notify} />
       </div>}
     </div>;
     return <label key={name} className={`field ${field.area ? 'full' : ''}`}>{label}

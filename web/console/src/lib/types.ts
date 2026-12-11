@@ -42,6 +42,7 @@ export interface ResourceList<T = AnyRecord> {
 }
 
 export type PageKey =
+  | 'install'
   | 'dashboard'
   | 'clients'
   | 'tunnels'

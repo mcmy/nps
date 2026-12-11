@@ -4,6 +4,7 @@ import { choose } from './pickers.mjs';
 
 export async function verifyUIDetails(browser, panel) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   page.setDefaultTimeout(10_000);
   const shots = process.env.NPS_UI_SCREENSHOTS;
   if (shots) await mkdir(shots, { recursive: true });
@@ -29,7 +30,7 @@ export async function verifyUIDetails(browser, panel) {
       return result.id;
     };
     const client = await create('client/add', { remark: 'UI detail regression' });
-    await create('index/addhost', { client_id: String(client), host: 'ui.example.com', scheme: 'http', target: '127.0.0.1:8080' });
+    await create('index/addhost', { client_id: String(client), host: 'longer-test-host-for-the-console.example.com', scheme: 'http', target: 'long-backend-name.example.com:8080' });
     await create('index/add', { client_id: String(client), type: 'tcp', port: '0', target: '127.0.0.1:8080' });
     const nav = page.getByRole('navigation');
     for (const [language, clients, tunnels, hosts, theme, toggle, launch, program, run, latest] of [
@@ -51,6 +52,7 @@ export async function verifyUIDetails(browser, panel) {
               assert(colors[0] !== 'rgba(0, 0, 0, 0)' && colors.every(color => color === colors[0]), JSON.stringify(colors));
             }
             if (name === hosts) {
+              assert(await page.locator('.resource-table').evaluate(table => table.scrollWidth <= table.clientWidth));
               const summary = page.locator('.site-tools > summary').first();
               await summary.press('Enter');
               const before = await summary.boundingBox();
@@ -69,6 +71,10 @@ export async function verifyUIDetails(browser, panel) {
           const drawer = page.getByRole('dialog');
           await drawer.locator('[data-output=one]').waitFor();
           assert.match(await drawer.locator('[data-output=one]').innerText(), /^npc(?:\.exe)? /);
+          const copyOutput = button(drawer, language === 'zh' ? '复制生成结果' : 'Copy generated output');
+          assert.match(await copyOutput.getAttribute('class'), /\bcopy-btn\b/);
+          await copyOutput.click();
+          assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await drawer.locator('[data-output=one]').innerText());
           await button(drawer, run).click();
           const selected = page.getByRole('option', { selected: true });
           assert.equal(await selected.getAttribute('data-value'), 'temp');
@@ -99,6 +105,27 @@ export async function verifyUIDetails(browser, panel) {
       }
       if (language === 'zh') await button(page, toggle).click();
     }
+    const install = button(nav, 'Installation commands');
+    await page.setViewportSize({ width: 1600, height: 960 });
+    await page.goto(panel + '/#/security');
+    const security = button(nav, 'Security keys');
+    await page.locator('.security-page').waitFor();
+    const securityBounds = await page.locator('.security-page').boundingBox();
+    await install.click();
+    await page.waitForURL('**/#/install');
+    assert.equal(await install.getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('nav [aria-current=page]').count(), 1);
+    const installBounds = await page.locator('.content .page-enter').boundingBox();
+    assert.equal(securityBounds.x, installBounds.x);
+    assert.equal(securityBounds.width, installBounds.width);
+    await page.goBack();
+    await page.waitForURL('**/#/security');
+    await page.locator('.security-page').waitFor();
+    assert.equal(await security.getAttribute('aria-current'), 'page');
+    await page.goForward();
+    await page.reload();
+    await install.waitFor();
+    assert.equal(await install.getAttribute('aria-current'), 'page');
     console.log('passed: bilingual light/dark desktop/mobile row hover, host actions, anchored disclosure, npc defaults and selected command types');
   } finally {
     await page.context().close();

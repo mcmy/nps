@@ -177,12 +177,12 @@ export default function SinglePicker({
     </button>
     {(error || invalid && !value) && <small id={id + '-error'} className="field-error" role="alert">{error || t('请选择客户端')}</small>}
     {visible && <div ref={panel} className="picker-panel single-options panel">
-      {search && <input ref={searchInput} className="picker-search" type="search" role="combobox"
+      {search && <div className="picker-search-area"><input ref={searchInput} className="picker-search" type="search" role="combobox"
         aria-label={search.label} placeholder={search.label} aria-expanded="true" aria-controls={id + '-list'}
         aria-activedescendant={activeID} aria-autocomplete="list" value={search.value} onChange={event => {
           setCursor(undefined);
           search.onChange(event.target.value);
-        }} />}
+        }} /></div>}
       <div ref={list} id={id + '-list'} className="picker-list" role="listbox" aria-label={label}
         tabIndex={-1} aria-activedescendant={search ? undefined : activeID} aria-busy={search?.pending || undefined}>
         {options.map((option, index) => <div key={option.value} id={id + '-option-' + index}
