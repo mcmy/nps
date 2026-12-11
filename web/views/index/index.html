@@ -219,7 +219,7 @@
                                     <strong langtag="word-serverip"></strong>
                                 </div>
                                 <div class="col-sm-10 text-right">
-                                    <strong>{{.data.p2pIp}} | {{.data.serverIpv4}} | {{.data.serverIpv6}}</strong>
+                                    <strong>{{if .data.publicServerAddresses}}{{.data.publicServerAddresses}}{{else}}-{{end}}</strong>
                                 </div>
                             </div>
                         </li>

@@ -322,7 +322,10 @@ export async function verifyModernReview(browser, panel) {
     client_id: String(client), host: child, scheme: 'http', location: '/local/', target: '127.0.0.1:9193',
   });
   await button('刷新').click();
-  await row(childRoute).getByRole('button', { name: '路由', exact: true }).click();
+  const childTools = page.locator('.site-tools').filter({ hasText: `#${childRoute} · /local/` });
+  await childTools.locator('summary').first().click();
+  const childRouting = childTools.getByRole('button', { name: '路由', exact: true });
+  await childRouting.click();
   await dialog().getByLabel('路径', { exact: true }).fill('/inherited/checked');
   await dialog().getByRole('button', { name: '测试', exact: true }).click();
   await dialog().getByText('/upstream/checked', { exact: true }).waitFor();
@@ -337,7 +340,7 @@ export async function verifyModernReview(browser, panel) {
   assert.equal(await editor().getByLabel('匹配路径', { exact: true }).inputValue(), '^/inherited/(.*)$');
   await button('取消').click();
   await dialog().waitFor({ state: 'detached' });
-  await row(childRoute).getByRole('button', { name: '路由', exact: true }).click();
+  await childRouting.click();
   await table.getByRole('row').filter({ hasText: '*.routes-review.example' }).getByRole('button', { name: '定位规则', exact: true }).click();
   await page.waitForFunction(id => document.activeElement?.id === `resource-${id}`, parent);
 

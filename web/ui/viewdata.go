@@ -105,8 +105,7 @@ func (d ManagementPageCommonData) Map() map[string]any {
 	if d.WindowsSuffix != "" {
 		data["win"] = d.WindowsSuffix
 	}
-	// ./npc runs in a shell of Linux and PowerShell; cmd.exe has no ./
-	data["npc_bin"] = "./npc"
+	data["npc_bin"] = "npc"
 	if d.WindowsSuffix != "" {
 		data["npc_bin"] = "npc" + d.WindowsSuffix
 	}
