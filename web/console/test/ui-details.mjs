@@ -57,7 +57,7 @@ export async function verifyUIDetails(browser, panel) {
             // Navigation remains available through the mobile menu.
             if (!await nav.isVisible()) await page.locator('.mobile-menu').click();
             await button(nav, name).click();
-            const row = page.locator('.resource-table tbody tr[id^="resource-"]').first();
+            const row = page.locator(name === hosts ? '.host-site-row' : '.resource-table tbody tr[id^="resource-"]').first();
             await row.waitFor();
             if (width === 1440) {
               await row.locator('td').nth(1).hover();
@@ -66,17 +66,16 @@ export async function verifyUIDetails(browser, panel) {
             }
             if (name === hosts) {
               assert(await page.locator('.resource-table').evaluate(table => table.scrollWidth <= table.clientWidth));
-              const summary = page.locator('.site-tools > summary').first();
-              assert.equal(await row.locator('[data-field=location]').count(), 0);
-              await page.locator('.site-route-tools').filter({ hasText: longPath }).waitFor({ state: 'hidden' });
-              await summary.press('Enter');
-              await page.locator('.site-route-tools').filter({ hasText: longPath }).waitFor();
-              const before = await summary.boundingBox();
-              await summary.press('Space');
-              assert.deepEqual(await summary.boundingBox(), before);
-              await summary.press('Enter');
-              assert.equal(await page.locator('.site-tools').first().getAttribute('open'), '');
-              for (const link of await row.getByRole('link').all()) assert(await link.getAttribute('title'));
+              assert.equal(await row.getByText(longPath, { exact: true }).count(), 0);
+              const before = await row.boundingBox();
+              const edit = button(row, language === 'zh' ? '编辑' : 'Edit');
+              await edit.press('Enter');
+              const site = page.getByRole('dialog', { name: language === 'zh' ? '站点配置' : 'Site configuration' });
+              await site.getByText(longPath, { exact: true }).waitFor();
+              await page.keyboard.press('Escape');
+              await site.waitFor({ state: 'detached' });
+              assert.deepEqual(await row.boundingBox(), before);
+              assert(await edit.evaluate(node => document.activeElement === node));
               if (shots) await page.screenshot({ path: `${shots}/hosts-${language}-${mode}-${width}.png` });
             }
             if (name === clients && mode === 'light') {

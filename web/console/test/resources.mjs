@@ -204,7 +204,7 @@ export async function verifyResources(browser, panel) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const created = await (await saved).json();
   assert.equal(created.status, 1, JSON.stringify(created));
-  await page.locator(`#resource-${created.id}`).getByText(host, { exact: true }).waitFor();
+  await page.locator('.host-site-row').getByText(host, { exact: true }).waitFor();
   await page.getByRole('button', { name: '路由命中测试' }).click();
   await page.locator('input[name=host]').fill(host);
   const match = page.waitForResponse(response => response.url().endsWith('/index/hostmatch'));

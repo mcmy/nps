@@ -89,7 +89,8 @@ export async function verifyLanguage(browser, panel) {
     await close();
 
     await nav('Host proxies');
-    await button(page.locator('#resource-' + host), 'Edit').click();
+    await button(page.locator('.host-site-row').filter({ hasText: hostname }), 'Edit').click();
+    await button(page.locator('#site-rule-' + host), 'Edit').click();
     await tab('Request handling');
     await text(button(drawer, 'Match type'), 'Path prefix');
     const rewrite = button(drawer, 'Path rewrite');
@@ -98,6 +99,8 @@ export async function verifyLanguage(browser, panel) {
     assert.equal(await page.getByRole('option', { name: 'Strip prefix', exact: true }).getAttribute('data-value'), 'strip');
     await rewrite.press('Escape');
     assert.equal(await drawer.getByLabel('New path', { exact: true }).inputValue(), '/rewritten');
+    await button(drawer, 'Close').first().click();
+    await drawer.locator('.site-panel').waitFor();
     await close();
 
     await button(page, 'Route match test').click();
