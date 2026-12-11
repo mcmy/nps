@@ -430,17 +430,13 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       {has('delete') && <button className="btn danger" onClick={() => askBatch('delete')}><Trash2 />{t('删除')}</button>}
       <button className="icon-btn" onClick={() => setSelected(new Set())} title={t('取消选择')} aria-label={t('取消选择')}><X /></button>
     </div></div>}
-    <div className="table-wrap resource-table"><table className={spec.resource === 'hosts' && columns.every(column => !column.optional) ? 'host-compact-table' : undefined}><thead><tr>{canBatch && <th className="select-cell"><input type="checkbox" aria-label={t('选择全部')} checked={allFilteredSelected} onChange={event => selectPageRows(event.target.checked)} /></th>}{columns.map(column => <th key={column.key} data-field={column.key} aria-sort={sort === sortFieldForResource(spec.resource, column) ? order === 'asc' ? 'ascending' : 'descending' : undefined}><button className="sort-button" type="button"
+    <div className="table-wrap resource-table"><table><thead><tr>{canBatch && <th className="select-cell"><input type="checkbox" aria-label={t('选择全部')} checked={allFilteredSelected} onChange={event => selectPageRows(event.target.checked)} /></th>}{columns.map(column => <th key={column.key} data-field={column.key} aria-sort={sort === sortFieldForResource(spec.resource, column) ? order === 'asc' ? 'ascending' : 'descending' : undefined}><button className="sort-button" type="button"
       title={column.kind === 'pipe' ? t('按首条管道排序') : undefined} onClick={() => toggleSort(column)}>{t(column.label)}{sort === sortFieldForResource(spec.resource, column) && (order === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}</button></th>)}<th aria-label={t('操作')} /></tr></thead><tbody>
       {loading ? Array.from({ length: 6 }, (_, index) => <tr key={index}>{[...(canBatch ? [{ key: '_select' }] : []), ...columns, { key: '_action' }].map(column => <td key={column.key}><div className="skeleton">loading</div></td>)}</tr>) : [...groups].map(([site, rows]) => {
         const peers = orderRoutes ? rows.filter(row => row.location_kind === 'regex').sort((a, b) => a.regex_rank - b.regex_rank) : [];
         const schemes = new Set(rows.map(row => row.scheme));
         const siteLink = siteURL(site, schemes.size === 1 ? rows[0].scheme : 'all', network);
-        const enabledCount = rows.filter(row => !row.is_close && row.location_kind !== 'invalid' && row.location_kind !== 'duplicate').length;
         const sources = inheritanceSources.get(site);
-        const siteSummary = [`${enabledCount}/${rows.length} ${t('条本地规则已启用')}`,
-          sources?.length ? `${t('继承来源')} ${sources.join(', ')}` : rows.some(row => row.subtree) ? t('继承到子域名') : ''
-        ].filter(Boolean).join(' · ');
         return <Fragment key={site}>
         {site && <tr className="site-heading"><th colSpan={columns.length + (canBatch ? 2 : 1)}><div className="row-actions">
           <strong>{rows[0].host}</strong>
@@ -476,7 +472,6 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
             <button type="button" className="icon-btn" title={t('下移')} aria-label={t('下移')} disabled={busy || peer === peers.length - 1} onClick={() => void alterRoute('move', item.id, { dir: 'down' })}><ArrowDown /></button>
           </div>;
           const additionalActions = <>
-            {routeLink && <a className="icon-btn" title={t('打开路由')} aria-label={t('打开路由')} href={routeLink} target="_blank" rel="noreferrer"><ExternalLink /></a>}
             {(mutable(item) || localClient(item)) && has('clear') && <button className="icon-btn" title={t('重置流量')} aria-label={t('重置流量')} onClick={() => ask(item, 'clear')}><RotateCcw /></button>}
             {mutable(item) && has('start') && has('stop') && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停止' : '启动')} aria-label={t(isEnabled(item, spec.resource) ? '停止' : '启动')} onClick={() => ask(item, isEnabled(item, spec.resource) ? 'stop' : 'start')}>{isEnabled(item, spec.resource) ? <Square /> : <Play />}</button>}
             {canChangeStatus(item) && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
@@ -502,7 +497,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
                   return next;
                 })}><ChevronDown /></button>{renderCell(item, column.key, column.kind, t)}</div>
             : spec.resource === 'hosts' && column.key === 'id' ? <span className="host-rule" title={item.remark || undefined}>#{item.id} · {item.scheme}{item.remark && ` · ${item.remark}`}</span>
-            : spec.resource === 'hosts' && column.key === 'target' ? <span className="host-rule mono" title={item.target}>{String(item.target || '—').trim().replace(/\s*\n\s*/g, ', ')}</span>
+            : spec.resource === 'hosts' && column.key === 'target' ? <span className="host-target mono" title={item.target}>{String(item.target || '—').trim().replace(/\s*\n\s*/g, ', ')}</span>
             : spec.resource === 'hosts' && column.key === 'is_close' ? <div className="host-state">{renderCell(item, column.key, column.kind, t)}{!showHostConnection && <span className="host-connection">{renderCell(item, 'client_connected', 'connection', t)}</span>}</div>
             : spec.resource === 'clients' && column.key === 'is_connect' ? <div className="client-connection">{renderCell(item, column.key, column.kind, t)}
                 {latency}
@@ -525,13 +520,15 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           {tunnelLinks.map(({ href, label }) => <a key={href} className="btn" href={href} target="_blank" rel="noreferrer">{t(label)}</a>)}
         </>}
         {!showConnection && latency}
-        {site ? <><div className="host-secondary-actions">{routeOrder}{additionalActions}</div>
-          <button className="icon-btn host-more" title={t('规则操作')} aria-label={t('规则操作')} onClick={() => setHostActionsID(item.id)}><MoreHorizontal /></button>
-        </> : additionalActions}
-        {!has('update') && !has('delete') && <MoreHorizontal />}
+        {site ? <>
+          {routeLink && <a className="icon-btn" title={t('打开路由')} aria-label={t('打开路由')} href={routeLink} target="_blank" rel="noreferrer"><ExternalLink /></a>}
+          {routeOrder}
+          {(mutable(item) && (has('clear') || has('delete') || has('start') && has('stop')) || canChangeStatus(item) || routeOrder) &&
+            <button className="icon-btn" title={t('更多操作')} aria-label={t('更多操作')} onClick={() => setHostActionsID(item.id)}><MoreHorizontal /></button>}
+        </> : <>{additionalActions}{!has('update') && !has('delete') && <MoreHorizontal />}</>}
       </div></td></tr>
-          {site && hostActionsID === item.id && <Drawer title={t('规则操作')} subtitle={`${item.host} · #${item.id}`} onClose={() => setHostActionsID(undefined)} footer={null}>
-            <div className="row-actions host-drawer-actions"><button className="icon-btn" title={t('查看详情')} aria-label={t('查看详情')} onClick={() => openItem(item)}><Eye /></button>{additionalActions}</div>
+          {site && hostActionsID === item.id && <Drawer title={t('更多操作')} subtitle={`${item.host} · #${item.id}`} onClose={() => setHostActionsID(undefined)} footer={null}>
+            <div className="row-actions host-drawer-actions">{additionalActions}</div>
             {peer >= 0 && peers.length > 1 && <div className="row-actions host-drawer-actions">
                 <button type="button" className="icon-btn" title={t('上移')} aria-label={t('上移')} disabled={busy || peer === 0} onClick={() => void alterRoute('move', item.id, { dir: 'up' })}><ArrowUp /></button>
                 <button type="button" className="icon-btn" title={t('下移')} aria-label={t('下移')} disabled={busy || peer === peers.length - 1} onClick={() => void alterRoute('move', item.id, { dir: 'down' })}><ArrowDown /></button>
@@ -546,7 +543,10 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         })}
         {site && <tr className="site-info-row"><td colSpan={columns.length + (canBatch ? 2 : 1)}>
           <details className="site-tools">
-            <summary><ChevronDown aria-hidden="true" /><span>{t('路由与继承')}</span><span className="site-summary" title={siteSummary}>{siteSummary}</span></summary>
+            <summary><span className="site-summary-label"><ChevronDown aria-hidden="true" />{t('路径规则')} ({rows.length})</span>
+              {sources?.length ? <span className="site-summary">{t('继承来源')} <strong>{sources.join(', ')}</strong></span>
+                : rows.some(row => row.subtree) && <span className="site-summary">{t('继承到子域名')}</span>}
+            </summary>
             <div className="site-tools-body">
               {has('match') && <>
                 <button className="btn" onClick={() => { setRouteHost(rows[0].host); setTool({ kind: 'routes', scheme: rows[0].scheme }); }}><Search />{t('路由命中测试')}</button>
@@ -556,7 +556,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
                   onExclude={(id, host, exclude) => void alterRoute('exclude', id, { host, exclude })} />}
               </>}
               {rows.map(item => <div key={item.id} className="site-route-tools">
-                <strong>#{item.id} · {item.location || '/'}</strong>
+                <strong>#{item.id} · <code>{String(item.location || '').trim() || '/'}</code></strong>
                 {has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme, location: routeSamplePath(item.location) }); }}><Search />{t('路由')}</button>}
                 <RouteWarnings entries={item.route_warnings} />
                 {item.subtree && <details className="route-reach"><summary>{t('继承范围')}</summary>
