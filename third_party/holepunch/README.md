@@ -1,0 +1,344 @@
+# holepunch
+
+UDP hole punching for Go. Two clients that both reach a coordinator server
+can establish a direct UDP path. Choose a raw UDP session for a datagram
+protocol, or a certificate-pinned QUIC connection with automatic reconnection.
+
+The application authenticates the peers on its signaling channels and
+authorizes their pairing. The library measures their NATs, schedules punch
+rounds and hands over each confirmed path. The application decides when to
+switch its traffic, drain a previous path or keep using a relay.
+
+Requires Go 1.26.
+
+## Install
+
+```bash
+go get github.com/djylb/holepunch
+```
+
+## Features
+
+- **NAT measurement.** A built-in observer server measures each client's
+  mapping, filtering and port allocation from several ports, verifies the
+  reported addresses with a return-path cookie, and can add third-party STUN
+  observations as a second view. When enabled, clients query up to eight
+  STUN servers per address family concurrently and wait at most 150 ms.
+- **One plan per NAT pair.** Cone and restricted NATs start with a direct
+  round. Sequential symmetric NATs get port prediction with paired send
+  orders. Random symmetric NATs get bounded birthday rounds. Pairs that cannot
+  connect fail fast with a reason the caller can act on.
+- **Synchronized rounds.** The coordinator aligns both clients' start times
+  from their control-link round-trip times and adjusts each round from what
+  the previous one observed.
+- **Background mode.** When the caller is already relaying, a slow, low-rate
+  birthday round raises the chance of a direct path without bursts of
+  traffic.
+- **Network friendliness.** Native observer and peer datagrams use session encryption,
+  fresh nonces and no constant bytes. The observer routing label uses a
+  public nonce-derived mask, so observers of the wire can correlate queries.
+  Each token holder shares the AEAD key and can generate valid role fields.
+  Bind the peer's transport identity to the authenticated control channel.
+  The first datagram of a flow carries its sealed payload in a STUN Binding
+  Request. A host's observers wrap replies so a new return flow can open
+  even when the initial request was lost.
+  Separately, `SocketOptions.ThirdPartySTUN` permits plaintext mapping queries.
+  Send rate, new targets and distinct ports are capped per session.
+- **Many network shapes.** IPv4 and IPv6, dual stack, same LAN, same host,
+  shared upstream NAT, clients on the server's own LAN, UPnP/NAT-PMP/PCP port
+  mapping, and overlay interfaces. Overlays rank last and can be excluded.
+- **Several paths.** Optionally hand over more than one confirmed path, for
+  example one per address family.
+- **Bounded resources.** Every session has hard limits on packets, sockets,
+  goroutines and time. Panics in callbacks are contained, and everything is
+  released when the session ends.
+
+## Packages
+
+| Package                                     | Contents                                                              |
+|---------------------------------------------|-----------------------------------------------------------------------|
+| `github.com/djylb/holepunch`                | client: `Punch`, `Options`, `Session`, `Result`, `Error`              |
+| `github.com/djylb/holepunch/coord`          | `Host.Open` and `PendingPair.Join`, authorization, observer configuration and pair metrics    |
+| `github.com/djylb/holepunch/natprobe`       | standalone NAT observer, observer groups and address discovery        |
+| `github.com/djylb/holepunch/plan`           | the planner contract: `Planner` and the values it reads and returns   |
+| `github.com/djylb/holepunch/portmapper`     | UPnP IGD, NAT-PMP and PCP port mapping                                |
+| `github.com/djylb/holepunch/protocol`       | control messages, NAT traits, plans and reasons shared by both sides  |
+| `github.com/djylb/holepunch/stun`           | STUN Binding messages, a client query and a minimal server            |
+| `github.com/djylb/holepunch/udpsock`        | UDP socket helpers: ICMP error reports, TTL / hop limit, truncation   |
+| `github.com/djylb/holepunch/hostaddr`       | the host's addresses classified as loopback, LAN, public or overlay   |
+| `github.com/djylb/holepunch/nattest`        | in-process NAT and network simulator for tests                        |
+| `github.com/djylb/holepunch/holepunchtest`  | bounded in-memory signaling and an explicit test authorization policy |
+| `github.com/djylb/holepunch/standalone/quicpath`       | part of the standalone module: QUIC over the punched paths, with pinned peers       |
+| `github.com/djylb/holepunch/standalone/...` | separate module: a complete server and clients built on the library   |
+
+`stun`, `udpsock` and `hostaddr` are useful on their own; `hostaddr` and the
+`portmapper` gateway lookup read the host's interfaces and routes with
+`github.com/djylb/netmon`. The time source is a `timeshim.Clock` from
+`github.com/djylb/timeshim`. A nil clock is the real one.
+
+## Usage
+
+### Pair two peers on the server
+
+Create one host for the lifetime of the service. Supply the application's
+authorization function, which receives the identities established by the
+signaling transport. A missing `PolicyFuncs.Pair` denies the pair.
+
+```go
+host, err := coord.NewHost(ctx, coord.HostConfig{
+	Policy:      holepunch.PolicyFuncs{Pair: authorize},
+	PublicAddrs: advertisedAddrs,
+})
+if err != nil {
+	return err
+}
+defer host.Close()
+
+// Each connection is a dedicated protected stream after the application header.
+pair, err := host.Open(ctx,
+	coord.Peer{ID: initiatorID, Signal: holepunch.StreamSignal(connA)},
+	responderID, coord.PairOptions{},
+)
+if err != nil {
+	return err
+}
+
+// The initiator can probe while the authenticated responder connects.
+connB, addresses, err := awaitResponder(ctx, responderID, pair.Done())
+if err != nil {
+	pair.Abort(protocol.ReasonPeerOffline, "responder_unavailable")
+	return err
+}
+result, err := pair.Join(holepunch.StreamSignal(connB), coord.JoinOptions{Addresses: addresses})
+```
+
+`Open` authorizes both identities before sharing probe addresses or keys and
+takes ownership of the initiator's signal. Call `Join` with the expected
+responder's authenticated signal before the bind deadline. `Join` takes
+ownership of that signal and waits for the UDP protocol to finish. Select on
+`pair.Done()` while waiting for the responder to stop waiting if the pair ends.
+`Abort` sends a reason and detail to any attached peer awaiting a path.
+Use `result.SessionID` to correlate the outcome and `result.Reported` to see
+which peers supplied final path and packet statistics. Measure application-level
+success at the endpoints.
+
+The host binds its observers at startup. `HostConfig.BasePort` and
+`PortCount` select a port range. Use `PublicAddrs` to announce addresses
+for wildcard listeners, or `Groups` for a specific binding, alternate
+address or optional group. `Host.Diagnose()` lists bound and announced
+addresses and startup warnings. To lend a socket, provide an exclusively
+readable and writable `Base` with cleared deadlines. Its owner can use it
+again after `Host.Close()` returns.
+
+To enable third-party measurements, set `HostConfig.STUN` and enable
+`SocketOptions.ThirdPartySTUN` at the participating endpoints. The host
+refreshes STUN addresses in the background and advertises them after resolution.
+`HostConfig.Targets = coord.TargetsVerifiedOnly` restricts public targets
+to verified observations. A client seen only on the server's LAN can use
+that LAN with a peer on the same network. Under the default bounded target
+policy a remote peer can try its self-reported public STUN or mapped
+addresses with a limited packet grant. `NoObserver` explicitly selects
+bounded operation without measurements and requires `TargetsBounded`.
+
+### Deliver one QUIC connection
+
+Create a `quicpath.Endpoint` for each local identity and pass a dedicated
+signal for each connection. Set `PathOptions.Peer` to the authenticated
+remote identity when the application has one.
+`Connect` checks the local attempt policy, runs the UDP protocol, selects
+the actual role and verifies the presented certificate before returning.
+
+```go
+ep, err := quicpath.NewEndpoint(quicpath.EndpointConfig{ALPN: appProtocol})
+if err != nil {
+	return err
+}
+defer ep.Close()
+
+d, err := ep.Connect(ctx, sig, quicpath.PathOptions{Peer: peerID})
+if err != nil {
+	return err
+}
+defer d.Close()
+if err := roundTrip(ctx, d.QUIC()); err != nil {
+	d.Reject(err)
+	return err
+}
+d.Confirm()
+```
+
+`roundTrip` is the application's request and response. Use
+`PathOptions.VerifyPeer` to compare the actual peer pin against an
+independently authenticated binding. Use `Endpoint.LocalPin()` to publish the
+local pin through that channel. With an empty `PathOptions.Peer`, the endpoint
+checks the signaled certificate pin without calling `VerifyPeer`.
+
+`coord.HostConfig.Announce` returns explicit observer addresses for each peer.
+The callback receives the initiator's `Peer.Addresses` or the responder's
+`JoinOptions.Addresses`. Explicit addresses, including loopback and
+link-local addresses, precede automatically discovered addresses. Only pass a
+peer's reported server address when the control carrier reaches the host directly.
+
+Set `HostConfig.Families` to `[]protocol.Family{protocol.FamilyUDP4}` for
+IPv4-only punching. `PairOptions.Families` can narrow the host's selection
+for one pair. Empty lists add no restriction. If the host and pair lists
+have no common family, `Open` returns an error. Each client uses the families
+allowed by both the host's offer and its own `SocketOptions.Families`.
+The address-family settings also work with `TargetsBounded`.
+
+`HostConfig.PortMapping` sets the switches and lease limit sent to both peers.
+`PairOptions.PortMapping` can replace that policy for one pair. Each peer's
+local limits can further restrict the offered methods and lease. A peer needs
+a local `SocketOptions.PortMapper` to use gateway mappings.
+
+### Keep a direct route available
+
+Use one `Endpoint.Maintain(ctx, open, opt)` per authorization scope and
+share the returned `Path` between requests for that route. Supply a
+factory that opens a fresh dedicated signal or takes one from an
+authenticated incoming queue. Each attempt runs `Policy.BeforeAttempt`
+before the factory. The factory receives the effective local mode in
+`AttemptInfo.Decided`. Background operation requires an offer from the host
+and agreement from both endpoints.
+
+Give `Path.Events()` a single reader. On `Up`, inspect the direct
+connection and choose when to admit it for application traffic. On
+`Down`, retire that event's generation. The path schedules retries and
+reports their delay or parking deadline. Feed network changes into
+`Path.NetworkChanged()`. The old generation can serve existing streams
+while the replacement connects. When two generations are still in use,
+`Blocked` asks the owner to release one after draining it. Other goroutines
+can call `Wait(ctx)` to borrow the current direct connection. End the
+authorization scope with `Revoke(cause)` or release the path with `Close()`.
+
+The [QUIC module guide](standalone/quicpath/README.md) includes the event loop and
+explicit multi-path operations.
+
+### Deliver native UDP
+
+After exchanging any application headers, give `Punch` the protected
+stream. Complete the handshake first when providing a `*tls.Conn`.
+An application with message-based signaling can implement `Signal`
+directly. Each send and receive carries exactly one bounded control frame.
+Provide confidentiality, peer authentication and ordered, exactly-once
+delivery within that attempt. Closing or canceling must wake blocked I/O.
+
+```go
+sess, err := holepunch.Punch(ctx, holepunch.StreamSignal(conn), holepunch.Options{
+	Sockets: holepunch.SocketOptions{MaxPaths: 2},
+})
+if err != nil {
+	return err
+}
+defer sess.Close()
+pc := sess.FilterResidual(sess.PacketConn())
+peer := net.UDPAddrFromAddrPort(sess.Result().Path.RemoteAddr)
+_, err = pc.WriteTo(payload, peer)
+```
+
+`Punch` closes the signal before returning. The session owns the confirmed
+sockets and their mappings. `FilterResidual` discards late handshake
+packets. `PacketConns` lists distinct sockets, which may serve more than one
+path. Use `Session.Detach()` to take ownership of all sockets and mapping
+releases. The bare UDP application sends its own keepalives using the
+selected path's guidance.
+
+### Configuration and failure diagnostics
+
+- `Env` supplies the clock, network operations and logger. Zero values use
+  the system clock and network with silent logging.
+- `SocketOptions` selects local addresses, interface, port, path count,
+  port mapper and probe limits. `Families` limits which UDP families can
+  probe or punch. An empty `Families` list follows `LocalAddrs` when set and
+  allows both families otherwise. `Endpoint` shares fixed ports between
+  concurrent paths. If a configured port is occupied, new attempts can
+  use an ephemeral port. `Endpoint.SetLocalPort` retries a configured
+  port even when called with the same value.
+- `errors.As` retrieves a `*holepunch.Error` with the protocol reason and
+  available diagnostics. `errors.Is` identifies cancellation,
+  authorization denial, certificate failures and local port conflicts.
+  `Session.Diagnostics()` and `Direct.Diagnostics()` return snapshots of
+  NAT observations, rounds, counters and timing.
+- `PairOptions.PreferredFamily` can favor a previously successful family
+  when fresh measurements support it. Probe budgets and authorization apply
+  on every attempt.
+
+## Tools
+
+The building blocks are packages of their own:
+
+```go
+// The public address of a UDP socket, from a STUN server.
+mapped, err := stun.Query(ctx, conn, stunServer)
+
+// Windows reports ICMP errors on unconnected UDP sockets; switch them off,
+// and read past them when a socket keeps them on.
+_ = udpsock.DisableICMPReports(conn)
+if udpsock.IsICMPReport(err) { /* an earlier datagram's fate: read on */ }
+
+// The host's addresses, and which ones are on an overlay network.
+addrs, err := hostaddr.List()
+for _, a := range addrs {
+	fmt.Println(a.Addr(), a.Interface, a.Kind) // lan, public, overlay or loopback
+}
+
+// A network change: the usable addresses differ from the last read.
+go hostaddr.Watch(ctx, 0, func(now []hostaddr.Addr) { /* find new paths */ })
+```
+
+## Standalone server and clients
+
+The `standalone` module builds three commands:
+
+- `holepunchd`: TLS control server with coordinator and NAT observer;
+- `holepunch`: TCP forwarding over QUIC on the punched path;
+- `holepunch-diag`: connectivity diagnostics.
+
+```bash
+git clone https://github.com/djylb/holepunch
+cd holepunch/standalone
+go install ./cmd/...
+
+# Set PROBE_IP to the server address and AUTH_TOKEN to the shared token.
+# The server prints its certificate pin at start.
+holepunchd -listen :4343 -probe-ip "$PROBE_IP" -auth-token "$AUTH_TOKEN"
+
+# Set SERVER to the control address including port, and PIN to the printed pin.
+# TARGET and LISTEN are the service and local forwarding addresses including ports.
+holepunch host    -server "$SERVER" -pin "$PIN" -auth-token "$AUTH_TOKEN" -id "$HOST_ID" -target "$TARGET"
+holepunch connect -server "$SERVER" -pin "$PIN" -auth-token "$AUTH_TOKEN" -id "$HOST_ID" -listen "$LISTEN"
+```
+
+Pass `-ipv4-only` to `holepunchd` to restrict punching to IPv4.
+
+The server needs TCP 4343 and UDP 3478-3480 (`-probe-port`, `-probe-ports`)
+open. For optional third-party measurements set `-stun HOST:PORT` on the server
+and `-third-party-stun` on participating clients. Run
+any command with `-h` for all flags.
+
+Set `-accept-background` on both `holepunch host` and `holepunch connect` to
+accept extended background reconnect attempts. Both default to foreground operation.
+
+Upgrade the root module, QUIC module and standalone programs together. The
+standalone request ID correlates registration, matchmaking and transport
+reports. Each attempt receives its own internal UDP session identifier.
+
+## Testing
+
+`nattest` simulates NATs, routers and links in process: a test runs real
+clients, a coordinator and natprobe across it, and with a `timeshim.Fake`
+(`nattest.WithClock` and the same `Env.Clock` on hosts and endpoints)
+tests can advance protocol time explicitly. QUIC uses its own transport
+clock. `holepunchtest.SignalPair()` provides a bounded, full-duplex message
+channel for one client–host link. Use a separate pair for each side.
+`holepunchtest.AllowAll()` supplies an explicit test host policy.
+
+```bash
+make ci                                       # fmt, vet, lint, race (default and fault-injection builds)
+go test ./e2e/                                # end-to-end matrix on simulated NATs
+HOLEPUNCH_E2E_LEVEL=nightly go test ./e2e/    # full matrix, ablation and fault runs
+```
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
