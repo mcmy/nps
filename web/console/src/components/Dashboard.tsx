@@ -153,7 +153,7 @@ export default function Dashboard({ discovery, notify, actions }: { actions: Map
           <Detail label={t('日志等级')} value={runtime.logLevel || '-'} />
           <Detail label={t('流量保存间隔')} value={runtime.flowStoreInterval ?? '-'} />
           <Detail label={t('P2P 地址')} value={runtime.p2pAddr || '-'} mono />
-          <Detail label={t('服务端公开地址')} value={[runtime.p2pIp, runtime.serverIpv4, runtime.serverIpv6].filter(Boolean).join(' · ') || '-'} mono />
+          <Detail label={t('服务端公开地址')} value={runtime.publicServerAddresses || '-'} mono />
         </>}
       </dl></section>
       <section className="panel"><header className="panel-head"><Wifi size={16} />&nbsp;&nbsp;{t('接入端点')}</header><dl className="details-list">

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"math"
 	stdnet "net"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -262,12 +264,15 @@ func (s *Server) DashboardData(force bool) map[string]any {
 	data["httpsProxyPort"] = intStringOrEmpty(cfg.Network.HTTPSProxyPort)
 	data["registeredIps"] = ipreg.Count()
 	data["flowStoreInterval"] = intStringOrEmpty(cfg.Runtime.FlowStoreInterval)
-	data["serverIp"] = netaddr.GetServerIp(connection.Network().P2PIP)
-	data["serverIpv4"] = netaddr.GetOutboundIPv4().String()
-	data["serverIpv6"] = netaddr.GetOutboundIPv6().String()
-	data["p2pIp"] = connection.Network().P2PIP
-	data["p2pPort"] = connection.Network().P2PPort
-	data["p2pAddr"] = stdnet.JoinHostPort(netaddr.GetServerIp(connection.Network().P2PIP), strconv.Itoa(connection.Network().P2PPort))
+	network := connection.Network()
+	ipv4, ipv6 := netaddr.GetOutboundIPv4().String(), netaddr.GetOutboundIPv6().String()
+	data["serverIp"] = netaddr.GetServerIp(network.P2PIP)
+	data["serverIpv4"] = ipv4
+	data["serverIpv6"] = ipv6
+	data["p2pIp"] = network.P2PIP
+	data["p2pPort"] = network.P2PPort
+	data["p2pAddr"] = stdnet.JoinHostPort(netaddr.GetServerIp(network.P2PIP), strconv.Itoa(network.P2PPort))
+	data["publicServerAddresses"] = dashboardPublicAddresses(network.P2PIP, ipv4, ipv6)
 	data["logLevel"] = cfg.Log.Level
 	s.dashShaping(data)
 	data["upTime"] = runenv.GetRunTime()
@@ -394,6 +399,17 @@ func (s *Server) ReloadShaping(ctx context.Context) (map[string]any, error) {
 	s.dashShaping(data)
 	sh, _ := data["shaping"].(map[string]any)
 	return sh, err
+}
+
+func dashboardPublicAddresses(p2pIP, ipv4, ipv6 string) string {
+	var public []string
+	for _, entry := range append(strings.Split(p2pIP, ","), ipv4, ipv6) {
+		host := strings.Trim(strings.TrimSpace(entry), "[]")
+		if !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") && netaddr.IsPublicHost(host) && !slices.Contains(public, host) {
+			public = append(public, host)
+		}
+	}
+	return strings.Join(public, " · ")
 }
 
 func cloneDashboardData(src map[string]any) map[string]any {
