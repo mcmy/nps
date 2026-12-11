@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp, Copy, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { actionRequest } from '../lib/api';
-import { copyText } from '../lib/clipboard';
+import CopyButton from './CopyButton';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord } from '../lib/types';
 import ColumnPicker from './ColumnPicker';
@@ -81,8 +81,7 @@ export function BanList({ actions, notify }: { actions: Map<string, ActionEntry>
   }
   function renderCell(item: BanRecord, key: string) {
     if (key === 'key') return <span className="detail-value mono">{item.key}
-      <button className="icon-btn" aria-label={t('复制标识')} title={t('复制标识')} onClick={() => void copyText(item.key)
-        .then(() => notify(t('已复制'))).catch(error => notify(error.message, 'error'))}><Copy /></button>
+      <CopyButton label="复制标识" value={item.key} notify={notify} />
     </span>;
     if (key === 'ban_type') return <span className="badge">{item.ban_type === 'ip' ? 'IP' : t('用户')}</span>;
     if (key === 'is_banned') return <span className={`badge ${item.is_banned ? 'warn' : 'ok'}`}>{t(item.is_banned ? '已封禁' : '观察中')}</span>;
