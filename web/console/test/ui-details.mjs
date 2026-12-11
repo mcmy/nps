@@ -30,7 +30,20 @@ export async function verifyUIDetails(browser, panel) {
       return result.id;
     };
     const client = await create('client/add', { remark: 'UI detail regression' });
-    await create('index/addhost', { client_id: String(client), host: 'longer-test-host-for-the-console.example.com', scheme: 'http', target: 'long-backend-name.example.com:8080' });
+    const longPath = '/api/organization/departments/reports/';
+    await create('index/addhost', { client_id: String(client), host: 'longer-test-host-for-the-console.example.com', scheme: 'http', target: 'long-backend-name.example.com:8080', location: longPath });
+    await page.route('**/api/v1/client/list?*', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const row of body.rows) if (row.Id === client) row.IsConnect = true;
+      await route.fulfill({ response, json: body });
+    });
+    let pingRTT = 20;
+    let finishPing;
+    await page.route('**/api/v1/client/pingclient', async route => {
+      await new Promise(resolve => { finishPing = resolve; });
+      await route.fulfill({ json: { code: 1, rtt: pingRTT } });
+    });
     await create('index/add', { client_id: String(client), type: 'tcp', port: '0', target: '127.0.0.1:8080' });
     const nav = page.getByRole('navigation');
     for (const [language, clients, tunnels, hosts, theme, toggle, launch, program, run, latest] of [
@@ -54,7 +67,10 @@ export async function verifyUIDetails(browser, panel) {
             if (name === hosts) {
               assert(await page.locator('.resource-table').evaluate(table => table.scrollWidth <= table.clientWidth));
               const summary = page.locator('.site-tools > summary').first();
+              assert.equal(await row.locator('[data-field=location]').count(), 0);
+              await page.locator('.site-route-tools').filter({ hasText: longPath }).waitFor({ state: 'hidden' });
               await summary.press('Enter');
+              await page.locator('.site-route-tools').filter({ hasText: longPath }).waitFor();
               const before = await summary.boundingBox();
               await summary.press('Space');
               assert.deepEqual(await summary.boundingBox(), before);
@@ -62,6 +78,27 @@ export async function verifyUIDetails(browser, panel) {
               assert.equal(await page.locator('.site-tools').first().getAttribute('open'), '');
               for (const link of await row.getByRole('link').all()) assert(await link.getAttribute('title'));
               if (shots) await page.screenshot({ path: `${shots}/hosts-${language}-${mode}-${width}.png` });
+            }
+            if (name === clients && mode === 'light') {
+              const tested = page.locator('#resource-' + client);
+              const latency = tested.locator('.client-latency');
+              await latency.waitFor();
+              const height = () => tested.evaluate(row => row.getBoundingClientRect().height);
+              const before = await height();
+              assert.equal(before, 51);
+              for (const rtt of [20, -1, 0]) {
+                pingRTT = rtt;
+                const request = page.waitForRequest('**/api/v1/client/pingclient');
+                await latency.press('Enter');
+                await request;
+                assert.equal(await latency.getAttribute('aria-busy'), 'true');
+                assert.equal(await height(), before);
+                finishPing();
+                const result = rtt < 0 ? language === 'zh' ? '失败' : 'Failed' : `${rtt}ms`;
+                await latency.getByText(result, { exact: true }).waitFor();
+                assert.equal(await height(), before);
+              }
+              console.log(`passed: ${language} ${width}px client row stays ${before}px through pending, success and failure`);
             }
           }
           assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
