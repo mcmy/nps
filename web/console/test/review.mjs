@@ -281,7 +281,10 @@ export async function verifyModernReview(browser, panel) {
   await nav('域名代理');
   await openSite(hostname, '更多操作');
   assert.equal(await dialog().getByRole('link', { name: '打开站点' }).getAttribute('href'), `http://${hostname}:18080/`);
-  assert.equal(await rule(host).getByRole('link', { name: '打开路由' }).getAttribute('href'), `http://${hostname}:18080/status`);
+  assert.equal(await page.locator('#site-action-' + host).getByRole('link', { name: '打开路由' }).getAttribute('href'), `http://${hostname}:18080/status`);
+  assert.equal(await dialog().getByRole('button', { name: '编辑', exact: true }).count(), 0);
+  await close();
+  await openSite(hostname);
   await dialog().getByRole('button', { name: '添加该站点路由' }).click();
   assert.equal(await input('host').inputValue(), hostname);
   assert.equal(await input('scheme').inputValue(), 'http');
@@ -328,7 +331,7 @@ export async function verifyModernReview(browser, panel) {
   });
   await button('刷新').click();
   await openSite(child, '更多操作');
-  const childRouting = rule(childRoute).getByRole('button', { name: '路由命中测试', exact: true });
+  const childRouting = page.locator('#site-action-' + childRoute).getByRole('button', { name: '路由命中测试', exact: true });
   await childRouting.click();
   await dialog().getByLabel('路径', { exact: true }).fill('/inherited/checked');
   await dialog().getByRole('button', { name: '测试', exact: true }).click();

@@ -290,6 +290,8 @@ const english: Record<string, string> = {
   '添加该站点路由': 'Add a route to this site',
   '路由与继承': 'Routes and inheritance',
   '路径规则': 'Path rules',
+  '展开路径规则': 'Expand path rules',
+  '收起路径规则': 'Collapse path rules',
   '站点配置': 'Site configuration',
   '此站点没有路径规则': 'This site has no path rules',
   '部分启用': 'Partially enabled',

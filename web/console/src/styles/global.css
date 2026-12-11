@@ -754,6 +754,15 @@ body:has(.drawer-backdrop) .toast-region { left: 18px; right: auto; }
 .icon-btn.client-latency[aria-busy='true'] { color: var(--muted); cursor: wait; }
 .client-latency svg { width: 14px; height: 14px; }
 .host-site-row td[data-field='host'], .host-site-row td[data-field='target'] { white-space: normal; overflow-wrap: anywhere; }
+.site-identity { display: flex; align-items: center; gap: 6px; }
+.site-identity > span { min-width: 0; }
+.site-expand.icon-btn { flex: none; width: 26px; min-height: 28px; border-color: transparent; background: transparent; }
+.site-expand.icon-btn:hover { background: var(--brand-soft); }
+.site-expand[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.resource-hosts .site-path-summary td { height: auto; padding: 0; white-space: normal; background: var(--surface-2); }
+.site-path-summary ul { margin: 0; padding: 8px 12px; list-style: none; }
+.site-path-summary li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 6px 14px; padding: 5px 0; overflow-wrap: anywhere; }
+.site-path-scheme { color: var(--muted); }
 .host-target-count { margin-inline-start: 6px; color: var(--muted); }
 .resource-hosts td.resource-actions { width: 88px; min-width: 88px; }
 .resource-hosts td.resource-actions > .row-actions { flex-wrap: nowrap; }
@@ -782,6 +791,9 @@ body:has(.drawer-backdrop) .toast-region { left: 18px; right: auto; }
   .host-site-row td[data-field='is_close'] { grid-column: 2; grid-row: 2; justify-self: end; }
   .host-site-row td.resource-actions { grid-column: 2; grid-row: 1; justify-self: end; }
   .resource-hosts .resource-actions .icon-btn { width: 34px; min-height: 34px; }
+  .resource-hosts .site-path-summary:not([hidden]), .resource-hosts .site-path-summary td { display: block; max-width: none; }
+  .site-path-summary li { grid-template-columns: minmax(0, 1fr) auto; }
+  .site-path-summary li > :last-child { grid-column: 1 / -1; }
 }
 .security-guide ol { list-style: decimal; padding-inline-start: 18px; }
 .security-guide li { display: list-item; padding-inline-start: 4px; }

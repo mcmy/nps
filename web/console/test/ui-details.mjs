@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { choose } from './pickers.mjs';
 
 export async function verifyUIDetails(browser, panel) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1440, height: 960 } });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   page.setDefaultTimeout(10_000);
   const shots = process.env.NPS_UI_SCREENSHOTS;
@@ -68,6 +68,37 @@ export async function verifyUIDetails(browser, panel) {
               assert(await page.locator('.resource-table').evaluate(table => table.scrollWidth <= table.clientWidth));
               assert.equal(await row.getByText(longPath, { exact: true }).count(), 0);
               const before = await row.boundingBox();
+              const arrow = row.locator('.site-expand');
+              const paths = page.locator('[id=' + JSON.stringify(await arrow.getAttribute('aria-controls')) + ']');
+              const tapOrClick = target => width === 375 ? target.tap() : target.click();
+              const rowStyle = () => row.evaluate(node => {
+                const style = getComputedStyle(node);
+                return [node.getBoundingClientRect().height, style.outlineStyle, style.borderTopWidth, style.borderBottomWidth];
+              });
+              const originalStyle = await rowStyle();
+              for (const target of [row.locator('.host-target'), row.locator('[data-field=target]')]) {
+                await tapOrClick(target);
+                assert.equal(await row.evaluate(node => node.matches(':focus')), false);
+                assert.deepEqual(await rowStyle(), originalStyle);
+              }
+              assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+              await row.locator('.select-cell input').focus();
+              await page.keyboard.press('Tab');
+              assert(await arrow.evaluate(node => node === document.activeElement && node.matches(':focus-visible')));
+              await arrow.press('Enter');
+              await paths.getByText(longPath, { exact: true }).waitFor();
+              assert.equal(await arrow.getAttribute('aria-expanded'), 'true');
+              assert.deepEqual(await row.boundingBox(), before);
+              await arrow.press('Space');
+              await paths.waitFor({ state: 'hidden' });
+              const more = button(row, language === 'zh' ? '更多操作' : 'More actions');
+              await tapOrClick(more);
+              const actions = page.getByRole('dialog', { name: language === 'zh' ? '更多操作' : 'More actions' });
+              await actions.waitFor();
+              assert.equal(await button(actions, language === 'zh' ? '编辑' : 'Edit').count(), 0);
+              assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+              await page.keyboard.press('Escape');
+              await actions.waitFor({ state: 'detached' });
               const edit = button(row, language === 'zh' ? '编辑' : 'Edit');
               await edit.press('Enter');
               const site = page.getByRole('dialog', { name: language === 'zh' ? '站点配置' : 'Site configuration' });
@@ -75,6 +106,7 @@ export async function verifyUIDetails(browser, panel) {
               await page.keyboard.press('Escape');
               await site.waitFor({ state: 'detached' });
               assert.deepEqual(await row.boundingBox(), before);
+              assert.deepEqual(await rowStyle(), originalStyle);
               assert(await edit.evaluate(node => document.activeElement === node));
               if (shots) await page.screenshot({ path: `${shots}/hosts-${language}-${mode}-${width}.png` });
             }

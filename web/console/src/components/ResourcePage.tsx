@@ -38,7 +38,9 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   const [network, setNetwork] = useState<AnyRecord>({});
   const [hostClients, setHostClients] = useState<AnyRecord[]>([]);
   const [siteRows, setSiteRows] = useState<AnyRecord[]>([]);
-  const [sitePanel, setSitePanel] = useState<{ name: string; scheme: string; more: boolean }>();
+  const [sitePanel, setSitePanel] = useState<{ name: string; scheme: string }>();
+  const [moreSite, setMoreSite] = useState<{ name: string; scheme: string }>();
+  const [expandedSites, setExpandedSites] = useState<Set<string>>(new Set());
   const [traffic, setTraffic] = useState<AnyRecord>();
   const [locateID, setLocateID] = useState(0);
   const [routeRevision, setRouteRevision] = useState(0);
@@ -169,10 +171,10 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     return () => window.removeEventListener('hashchange', syncQuery);
   }, [spec.resource]);
   useEffect(() => {
-    if (!live || refreshing || tool || details || sitePanel || qrClient || confirm) return;
+    if (!live || refreshing || tool || details || sitePanel || moreSite || qrClient || confirm) return;
     const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 5000);
     return () => window.clearInterval(timer);
-  }, [live, load, refreshing, tool, details, sitePanel, qrClient, confirm]);
+  }, [live, load, refreshing, tool, details, sitePanel, moreSite, qrClient, confirm]);
   useEffect(() => { if (spec.resource !== 'hosts') localStorage.setItem('nps-columns-' + spec.resource, JSON.stringify({ keys: columnKeys, version: 3 })); }, [columnKeys, spec.resource]);
   useEffect(() => {
     if (!locateID || loading || tool || details) return;
@@ -180,7 +182,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     const row = document.getElementById(spec.resource === 'hosts' && item ? `site-${siteKey(item)}` : `resource-${locateID}`);
     if (!row) return;
     row.scrollIntoView({ block: 'center' });
-    row.focus({ preventScroll: true });
+    (row.querySelector<HTMLButtonElement>('.site-expand') ?? row).focus({ preventScroll: true });
     setLocateID(0);
   }, [items, loading, locateID, tool, details, spec.resource]);
   useEffect(() => {
@@ -239,7 +241,8 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
   function locateRoute(id: number) {
     const siteRule = siteRows.find(item => item.id === id);
     if (spec.resource === 'hosts' && siteRule) {
-      setSitePanel({ name: siteRule.host, scheme: siteRule.scheme, more: false });
+      setMoreSite(undefined);
+      setSitePanel({ name: siteRule.host, scheme: siteRule.scheme });
       setTool(null);
       requestAnimationFrame(() => document.getElementById(`site-rule-${id}`)?.focus());
       return;
@@ -368,6 +371,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
 
   function closeSite() {
     setSitePanel(undefined);
+    setMoreSite(undefined);
     requestAnimationFrame(() => {
       const trigger = siteTrigger.current;
       (trigger?.isConnected ? trigger : searchInput.current)?.focus({ preventScroll: true });
@@ -375,10 +379,16 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
     });
   }
 
-  function openSite(item: AnyRecord, more: boolean, trigger: HTMLElement) {
+  function openSite(item: AnyRecord, trigger: HTMLElement) {
     siteTrigger.current = trigger;
-    setSitePanel({ name: item.host, scheme: item.scheme, more });
+    setSitePanel({ name: item.host, scheme: item.scheme });
   }
+
+  function canManageRule(item: AnyRecord) {
+    return mutable(item) && (has('delete') || has('clear') || has('start') && has('stop') || canChangeStatus(item));
+  }
+
+  const moreRows = moreSite ? siteRows.filter(row => siteKey(row) === siteKey({ host: moreSite.name })) : [];
 
   function openSiteRoutes(item: AnyRecord, location?: string) {
     setRouteHost(item.host);
@@ -449,13 +459,16 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         const item = rows[0];
         const selectableRules = rows.filter(mutable);
         const selectedCount = selectableRules.filter(rule => selected.has(rule.id)).length;
-        const targets = [...new Set(rows.flatMap(row => String(row.target || '').split(/\\s+/).filter(Boolean)))];
+        const targets = [...new Set(rows.flatMap(row => String(row.target || '').split(/\s+/).filter(Boolean)))];
         const enabledCount = rows.filter(row => !row.is_close).length;
         const editable = has('update') && rows.some(mutable) || has('create');
-        const link = siteURL(site, item.scheme, network);
+        const additional = Boolean(siteURL(site, item.scheme, network)) || has('match') || rows.some(canManageRule);
+        const expanded = expandedSites.has(site);
+        const summaryID = `site-paths-${site}`;
+        const expandLabel = `${t(expanded ? '收起路径规则' : '展开路径规则')} · ${item.host}`;
         const label = editable ? '编辑' : '查看详情';
         const SiteIcon = editable ? Edit3 : Eye;
-        return <tr key={site} id={`site-${site}`} className="host-site-row" tabIndex={-1}>
+        return <Fragment key={site}><tr id={`site-${site}`} className="host-site-row">
           {canBatch && <td className="select-cell"><input type="checkbox" aria-label={`${t('选择')} ${item.host}`}
             disabled={!selectableRules.length} checked={selectedCount > 0 && selectedCount === selectableRules.length}
             ref={node => { if (node) node.indeterminate = selectedCount > 0 && selectedCount < selectableRules.length; }}
@@ -469,17 +482,37 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
                 return next;
               });
             }} /></td>}
-          <td data-field="host" className="cell-title">{item.host}</td>
+          <td data-field="host" className="cell-title"><div className="site-identity">
+            <button type="button" className="icon-btn site-expand" title={expandLabel} aria-label={expandLabel}
+              aria-expanded={expanded} aria-controls={summaryID} onClick={() => setExpandedSites(current => {
+                const next = new Set(current);
+                if (next.has(site)) next.delete(site); else next.add(site);
+                return next;
+              })}><ChevronDown aria-hidden="true" /></button>
+            <span>{item.host}</span>
+          </div></td>
           <td data-field="target"><span className="host-target mono" title={targets.join(', ')}>{targets[0] || '—'}</span>
             {targets.length > 1 && <span className="host-target-count">+{targets.length - 1}</span>}</td>
           <td data-field="is_close"><span className={`badge ${enabledCount === rows.length ? 'ok' : enabledCount ? 'warn' : 'off'}`}>
             {t(enabledCount === rows.length ? '已启用' : enabledCount ? '部分启用' : '已停用')}</span></td>
           <td className="resource-actions"><div className="row-actions">
-            <button type="button" className="icon-btn" title={t(label)} aria-label={t(label)} onClick={event => openSite(item, false, event.currentTarget)}><SiteIcon /></button>
-            {(link || has('match') || rows.some(rule => mutable(rule) && (has('delete') || has('clear') || has('start') && has('stop') || canChangeStatus(rule)))) && <button type="button" className="icon-btn" title={t('更多操作')} aria-label={t('更多操作')}
-              onClick={event => openSite(item, true, event.currentTarget)}><MoreHorizontal /></button>}
+            <button type="button" className="icon-btn" title={t(label)} aria-label={t(label)} onClick={event => openSite(item, event.currentTarget)}><SiteIcon /></button>
+            {additional && <button type="button" className="icon-btn" title={t('更多操作')} aria-label={t('更多操作')}
+              onClick={event => {
+                siteTrigger.current = event.currentTarget;
+                setMoreSite({ name: item.host, scheme: item.scheme });
+              }}><MoreHorizontal /></button>}
           </div></td>
-        </tr>;
+        </tr>
+        <tr id={summaryID} className="site-path-summary" hidden={!expanded}>
+          <td colSpan={canBatch ? 5 : 4}><ul aria-label={t('路径规则')}>
+            {expanded && rows.map(rule => <li key={rule.id}>
+              <strong className="mono">{String(rule.location || '').trim() || '/'}</strong>
+              <span className="site-path-scheme">{rule.scheme}</span>
+              <span className="mono">{rule.target || '—'}</span>
+            </li>)}
+          </ul></td>
+        </tr></Fragment>;
       }) : items.map(item => {
           const tunnelLinks = spec.resource === 'tunnels' ? tunnelTestLinks(item, network.ip) : [];
           const expanded = expandedClients.has(item.id);
@@ -538,7 +571,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
     <Pagination page={page} size={pageSize} total={total} loading={loading} setPage={setPage} setSize={setPageSize} />
-    {sitePanel && !tool && !details && !confirm && <Drawer key={sitePanel.name} title={t(sitePanel.more ? '更多操作' : '站点配置')}
+    {sitePanel && !tool && !details && !confirm && <Drawer key={sitePanel.name} title={t('站点配置')}
       subtitle={sitePanel.name} onClose={closeSite} footer={<button type="button" className="btn" onClick={closeSite}>{t('关闭')}</button>}>
       <div className="site-panel">
         <div className="site-panel-toolbar">
@@ -546,16 +579,12 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           <div className="row-actions">
             {has('create') && <button className="btn primary" onClick={() => openEditor({ kind: 'create', host: sitePanel.name,
               scheme: sitePanel.scheme, clientID: clientFilter || (panelRows[0] ? String(panelRows[0].client_id || '') : '') })}><Plus />{t('添加该站点路由')}</button>}
-            {has('match') && <button className="btn" onClick={() => openSiteRoutes({ host: sitePanel.name, scheme: sitePanel.scheme })}><Search />{t('路由命中测试')}</button>}
-            {sitePanel.more && siteURL(siteKey({ host: sitePanel.name }), sitePanel.scheme, network) &&
-              <a className="btn" href={siteURL(siteKey({ host: sitePanel.name }), sitePanel.scheme, network)} target="_blank" rel="noreferrer"><ExternalLink />{t('打开站点')}</a>}
           </div>
         </div>
         {!panelRows.length && <p className="cell-sub">{t('此站点没有路径规则')}</p>}
         {panelRows.map(item => {
           const peer = panelPeers.indexOf(item);
           const canReorder = peer >= 0 && panelPeers.length > 1;
-          const routeLink = siteURL(siteKey(item), item.scheme, network, item.location);
           return <section key={item.id} id={`site-rule-${item.id}`} tabIndex={-1} className={`site-panel-rule ${dragID && canReorder ? 'route-drop-target' : ''}`}
             onDragOver={canReorder ? event => { if (event.dataTransfer.types.includes(routeDragType)) event.preventDefault(); } : undefined}
             onDrop={canReorder ? event => {
@@ -583,22 +612,12 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
                 {has('exclude') && mutable(item) && <button className="btn" disabled={busy} onClick={() => void alterRoute('exclude', item.id, { host, exclude: false })}>{t('恢复继承')}</button>}
               </li>)}</ul>}
             </details>}
-            {(sitePanel.more || canReorder) && <div className="row-actions site-panel-rule-actions">
-              {canReorder && <>
+            {canReorder && <div className="row-actions site-panel-rule-actions">
                 <button type="button" className="icon-btn route-grip" title={t('拖动排序')} aria-label={t('拖动排序')} disabled={busy} draggable={!busy}
                   onDragStart={event => { event.dataTransfer.setData(routeDragType, String(item.id)); event.dataTransfer.effectAllowed = 'move'; setDragID(item.id); }}
                   onDragEnd={() => setDragID(0)}><GripVertical /></button>
                 <button type="button" className="icon-btn" title={t('上移')} aria-label={t('上移')} disabled={busy || peer === 0} onClick={() => void alterRoute('move', item.id, { dir: 'up' })}><ArrowUp /></button>
                 <button type="button" className="icon-btn" title={t('下移')} aria-label={t('下移')} disabled={busy || peer === panelPeers.length - 1} onClick={() => void alterRoute('move', item.id, { dir: 'down' })}><ArrowDown /></button>
-              </>}
-              {sitePanel.more && <>
-                {routeLink && <a className="icon-btn" title={t('打开路由')} aria-label={t('打开路由')} href={routeLink} target="_blank" rel="noreferrer"><ExternalLink /></a>}
-                {has('match') && <button className="icon-btn" title={t('路由命中测试')} aria-label={t('路由命中测试')} onClick={() => openSiteRoutes(item, item.location || '/')}><Search /></button>}
-                {mutable(item) && has('clear') && <button className="icon-btn" title={t('重置流量')} aria-label={t('重置流量')} onClick={() => ask(item, 'clear')}><RotateCcw /></button>}
-                {mutable(item) && has('start') && has('stop') && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停止' : '启动')} aria-label={t(isEnabled(item, spec.resource) ? '停止' : '启动')} onClick={() => ask(item, isEnabled(item, spec.resource) ? 'stop' : 'start')}>{isEnabled(item, spec.resource) ? <Square /> : <Play />}</button>}
-                {canChangeStatus(item) && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
-                {mutable(item) && has('delete') && <button className="icon-btn" title={t('删除')} aria-label={t('删除')} onClick={() => ask(item, 'delete')}><Trash2 /></button>}
-              </>}
             </div>}
           </section>;
         })}
@@ -609,6 +628,31 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
             onOverride={(scheme, location) => openEditor({ kind: 'create', host: sitePanel.name, scheme, location, clientID: clientFilter })}
             onExclude={(id, host, exclude) => void alterRoute('exclude', id, { host, exclude })} />
         </section>}
+      </div>
+    </Drawer>}
+    {moreSite && !tool && !confirm && <Drawer title={t('更多操作')} subtitle={moreSite.name} onClose={closeSite}
+      footer={<button type="button" className="btn" onClick={closeSite}>{t('关闭')}</button>}>
+      <div className="site-panel">
+        <div className="row-actions site-panel-rule-actions">
+          {siteURL(siteKey({ host: moreSite.name }), moreSite.scheme, network) &&
+            <a className="btn" href={siteURL(siteKey({ host: moreSite.name }), moreSite.scheme, network)} target="_blank" rel="noreferrer"><ExternalLink />{t('打开站点')}</a>}
+          {has('match') && <button className="btn" onClick={() => openSiteRoutes({ host: moreSite.name, scheme: moreSite.scheme })}><Search />{t('路由命中测试')}</button>}
+        </div>
+        {moreRows.map(item => {
+          const routeLink = siteURL(siteKey(item), item.scheme, network, item.location);
+          if (!routeLink && !has('match') && !canManageRule(item)) return null;
+          return <div key={item.id} id={`site-action-${item.id}`} className="site-panel-rule site-panel-rule-head">
+            <strong className="mono">#{item.id} · {String(item.location || '').trim() || '/'}</strong>
+            <div className="row-actions">
+              {routeLink && <a className="icon-btn" title={t('打开路由')} aria-label={t('打开路由')} href={routeLink} target="_blank" rel="noreferrer"><ExternalLink /></a>}
+              {has('match') && <button className="icon-btn" title={t('路由命中测试')} aria-label={t('路由命中测试')} onClick={() => openSiteRoutes(item, item.location || '/')}><Search /></button>}
+              {mutable(item) && has('clear') && <button className="icon-btn" title={t('重置流量')} aria-label={t('重置流量')} onClick={() => ask(item, 'clear')}><RotateCcw /></button>}
+              {mutable(item) && has('start') && has('stop') && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停止' : '启动')} aria-label={t(isEnabled(item, spec.resource) ? '停止' : '启动')} onClick={() => ask(item, isEnabled(item, spec.resource) ? 'stop' : 'start')}>{isEnabled(item, spec.resource) ? <Square /> : <Play />}</button>}
+              {canChangeStatus(item) && <button className="icon-btn" title={t(isEnabled(item, spec.resource) ? '停用' : '启用')} aria-label={t(isEnabled(item, spec.resource) ? '停用' : '启用')} onClick={() => ask(item, 'status')}>{isEnabled(item, spec.resource) ? <Ban /> : <Play />}</button>}
+              {mutable(item) && has('delete') && <button className="icon-btn" title={t('删除')} aria-label={t('删除')} onClick={() => ask(item, 'delete')}><Trash2 /></button>}
+            </div>
+          </div>;
+        })}
       </div>
     </Drawer>}
     {details && <ResourceDetails discovery={discovery} spec={spec} initial={details} actions={actions}
