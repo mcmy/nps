@@ -3,7 +3,8 @@ import { mkdir } from 'node:fs/promises';
 import { choose } from './pickers.mjs';
 
 export async function verifyUIDetails(browser, panel) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1440, height: 960 } });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   page.setDefaultTimeout(10_000);
   const shots = process.env.NPS_UI_SCREENSHOTS;
   if (shots) await mkdir(shots, { recursive: true });
@@ -29,7 +30,20 @@ export async function verifyUIDetails(browser, panel) {
       return result.id;
     };
     const client = await create('client/add', { remark: 'UI detail regression' });
-    await create('index/addhost', { client_id: String(client), host: 'ui.example.com', scheme: 'http', target: '127.0.0.1:8080' });
+    const longPath = '/api/organization/departments/reports/';
+    await create('index/addhost', { client_id: String(client), host: 'longer-test-host-for-the-console.example.com', scheme: 'http', target: 'long-backend-name.example.com:8080', location: longPath });
+    await page.route('**/api/v1/client/list?*', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const row of body.rows) if (row.Id === client) row.IsConnect = true;
+      await route.fulfill({ response, json: body });
+    });
+    let pingRTT = 20;
+    let finishPing;
+    await page.route('**/api/v1/client/pingclient', async route => {
+      await new Promise(resolve => { finishPing = resolve; });
+      await route.fulfill({ json: { code: 1, rtt: pingRTT } });
+    });
     await create('index/add', { client_id: String(client), type: 'tcp', port: '0', target: '127.0.0.1:8080' });
     const nav = page.getByRole('navigation');
     for (const [language, clients, tunnels, hosts, theme, toggle, launch, program, run, latest] of [
@@ -43,7 +57,7 @@ export async function verifyUIDetails(browser, panel) {
             // Navigation remains available through the mobile menu.
             if (!await nav.isVisible()) await page.locator('.mobile-menu').click();
             await button(nav, name).click();
-            const row = page.locator('.resource-table tbody tr[id^="resource-"]').first();
+            const row = page.locator(name === hosts ? '.host-site-row' : '.resource-table tbody tr[id^="resource-"]').first();
             await row.waitFor();
             if (width === 1440) {
               await row.locator('td').nth(1).hover();
@@ -51,15 +65,71 @@ export async function verifyUIDetails(browser, panel) {
               assert(colors[0] !== 'rgba(0, 0, 0, 0)' && colors.every(color => color === colors[0]), JSON.stringify(colors));
             }
             if (name === hosts) {
-              const summary = page.locator('.site-tools > summary').first();
-              await summary.press('Enter');
-              const before = await summary.boundingBox();
-              await summary.press('Space');
-              assert.deepEqual(await summary.boundingBox(), before);
-              await summary.press('Enter');
-              assert.equal(await page.locator('.site-tools').first().getAttribute('open'), '');
-              for (const link of await row.getByRole('link').all()) assert(await link.getAttribute('title'));
+              assert(await page.locator('.resource-table').evaluate(table => table.scrollWidth <= table.clientWidth));
+              assert.equal(await row.getByText(longPath, { exact: true }).count(), 0);
+              const before = await row.boundingBox();
+              const arrow = row.locator('.site-expand');
+              const paths = page.locator('[id=' + JSON.stringify(await arrow.getAttribute('aria-controls')) + ']');
+              const tapOrClick = target => width === 375 ? target.tap() : target.click();
+              const rowStyle = () => row.evaluate(node => {
+                const style = getComputedStyle(node);
+                return [node.getBoundingClientRect().height, style.outlineStyle, style.borderTopWidth, style.borderBottomWidth];
+              });
+              const originalStyle = await rowStyle();
+              for (const target of [row.locator('.host-target'), row.locator('[data-field=target]')]) {
+                await tapOrClick(target);
+                assert.equal(await row.evaluate(node => node.matches(':focus')), false);
+                assert.deepEqual(await rowStyle(), originalStyle);
+              }
+              assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+              await row.locator('.select-cell input').focus();
+              await page.keyboard.press('Tab');
+              assert(await arrow.evaluate(node => node === document.activeElement && node.matches(':focus-visible')));
+              await arrow.press('Enter');
+              await paths.getByText(longPath, { exact: true }).waitFor();
+              assert.equal(await arrow.getAttribute('aria-expanded'), 'true');
+              assert.deepEqual(await row.boundingBox(), before);
+              await arrow.press('Space');
+              await paths.waitFor({ state: 'hidden' });
+              const more = button(row, language === 'zh' ? '更多操作' : 'More actions');
+              await tapOrClick(more);
+              const actions = page.getByRole('dialog', { name: language === 'zh' ? '更多操作' : 'More actions' });
+              await actions.waitFor();
+              assert.equal(await button(actions, language === 'zh' ? '编辑' : 'Edit').count(), 0);
+              assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+              await page.keyboard.press('Escape');
+              await actions.waitFor({ state: 'detached' });
+              const edit = button(row, language === 'zh' ? '编辑' : 'Edit');
+              await edit.press('Enter');
+              const site = page.getByRole('dialog', { name: language === 'zh' ? '站点配置' : 'Site configuration' });
+              await site.getByText(longPath, { exact: true }).waitFor();
+              await page.keyboard.press('Escape');
+              await site.waitFor({ state: 'detached' });
+              assert.deepEqual(await row.boundingBox(), before);
+              assert.deepEqual(await rowStyle(), originalStyle);
+              assert(await edit.evaluate(node => document.activeElement === node));
               if (shots) await page.screenshot({ path: `${shots}/hosts-${language}-${mode}-${width}.png` });
+            }
+            if (name === clients && mode === 'light') {
+              const tested = page.locator('#resource-' + client);
+              const latency = tested.locator('.client-latency');
+              await latency.waitFor();
+              const height = () => tested.evaluate(row => row.getBoundingClientRect().height);
+              const before = await height();
+              assert.equal(before, 51);
+              for (const rtt of [20, -1, 0]) {
+                pingRTT = rtt;
+                const request = page.waitForRequest('**/api/v1/client/pingclient');
+                await latency.press('Enter');
+                await request;
+                assert.equal(await latency.getAttribute('aria-busy'), 'true');
+                assert.equal(await height(), before);
+                finishPing();
+                const result = rtt < 0 ? language === 'zh' ? '失败' : 'Failed' : `${rtt}ms`;
+                await latency.getByText(result, { exact: true }).waitFor();
+                assert.equal(await height(), before);
+              }
+              console.log(`passed: ${language} ${width}px client row stays ${before}px through pending, success and failure`);
             }
           }
           assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -69,6 +139,10 @@ export async function verifyUIDetails(browser, panel) {
           const drawer = page.getByRole('dialog');
           await drawer.locator('[data-output=one]').waitFor();
           assert.match(await drawer.locator('[data-output=one]').innerText(), /^npc(?:\.exe)? /);
+          const copyOutput = button(drawer, language === 'zh' ? '复制生成结果' : 'Copy generated output');
+          assert.match(await copyOutput.getAttribute('class'), /\bcopy-btn\b/);
+          await copyOutput.click();
+          assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await drawer.locator('[data-output=one]').innerText());
           await button(drawer, run).click();
           const selected = page.getByRole('option', { selected: true });
           assert.equal(await selected.getAttribute('data-value'), 'temp');
@@ -99,6 +173,27 @@ export async function verifyUIDetails(browser, panel) {
       }
       if (language === 'zh') await button(page, toggle).click();
     }
+    const install = button(nav, 'Installation commands');
+    await page.setViewportSize({ width: 1600, height: 960 });
+    await page.goto(panel + '/#/security');
+    const security = button(nav, 'Security keys');
+    await page.locator('.security-page').waitFor();
+    const securityBounds = await page.locator('.security-page').boundingBox();
+    await install.click();
+    await page.waitForURL('**/#/install');
+    assert.equal(await install.getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('nav [aria-current=page]').count(), 1);
+    const installBounds = await page.locator('.content .page-enter').boundingBox();
+    assert.equal(securityBounds.x, installBounds.x);
+    assert.equal(securityBounds.width, installBounds.width);
+    await page.goBack();
+    await page.waitForURL('**/#/security');
+    await page.locator('.security-page').waitFor();
+    assert.equal(await security.getAttribute('aria-current'), 'page');
+    await page.goForward();
+    await page.reload();
+    await install.waitFor();
+    assert.equal(await install.getAttribute('aria-current'), 'page');
     console.log('passed: bilingual light/dark desktop/mobile row hover, host actions, anchored disclosure, npc defaults and selected command types');
   } finally {
     await page.context().close();

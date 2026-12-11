@@ -18,6 +18,7 @@ const pageInfo: Record<PageKey, { label: string; icon: LucideIcon }> = {
   hosts: { label: '域名代理', icon: Globe2 }, settings: { label: '全局设置', icon: Settings },
   security: { label: '安全密钥', icon: KeyRound },
   bans: { label: '封禁列表', icon: Ban },
+  install: { label: '安装命令', icon: CircleHelp },
 };
 
 export default function App() {
@@ -29,6 +30,7 @@ function AppContent() {
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [error, setError] = useState('');
   const [page, setPage] = useState<PageKey>(hashPage);
+  const lastManagementPage = useRef<Exclude<PageKey, 'install'>>();
   const historyIndex = useRef(Number(history.state?.consoleIndex) || 0);
   const restoringHistory = useRef(false);
   const [newVersion, setNewVersion] = useState('');
@@ -36,7 +38,6 @@ function AppContent() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('nps-sidebar-collapsed') === 'true');
   const [scrolled, setScrolled] = useState(false);
   const [showContract, setShowContract] = useState(false);
-  const [showInstall, setShowInstall] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -62,7 +63,6 @@ function AppContent() {
   useEffect(() => { localStorage.setItem('nps-sidebar-collapsed', String(collapsed)); }, [collapsed]);
   const selectPage = useCallback((key: PageKey) => {
     setPage(key);
-    setShowInstall(false);
     if (hashPage() !== key) {
       historyIndex.current++;
       history.pushState({ consoleIndex: historyIndex.current }, '', '#/' + key);
@@ -95,7 +95,10 @@ function AppContent() {
     window.addEventListener('hashchange', handler, true);
     return () => window.removeEventListener('hashchange', handler, true);
   }, [selectPage]);
-  useEffect(() => { window.scrollTo(0, 0); }, [page, showInstall]);
+  useEffect(() => {
+    if (page !== 'install') lastManagementPage.current = page;
+    window.scrollTo(0, 0);
+  }, [page]);
   useLayoutEffect(() => {
     if (!mobileOpen) {
       if (!wasMobileOpen.current) return;
@@ -138,6 +141,7 @@ function AppContent() {
     if (actions.has('clients:list')) available.push('clients'); if (actions.has('tunnels:list')) available.push('tunnels'); if (actions.has('hosts:list')) available.push('hosts');
     if (discovery.routes.passkeys) available.push('security');
     if (discovery.pages.some(page => page.controller === 'global' && page.action === 'index')) available.push('settings'); if (actions.has('security_bans:list')) available.push('bans');
+    available.push('install');
     return available;
   }, [actions, discovery]);
   useEffect(() => { if (pages.length && !pages.includes(page)) selectPage(pages[0]); }, [pages, page, selectPage]);
@@ -159,7 +163,6 @@ function AppContent() {
     if (!canDiscardDraft()) return;
     try {
       await request(discovery!.routes.logout, { method: 'POST' });
-      setShowInstall(false);
       await load();
     } catch (cause) {
       notify((cause as Error).message, 'error');
@@ -168,15 +171,14 @@ function AppContent() {
   const currentInfo = pageInfo[page];
   return <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>{mobileOpen && <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} />}
     <aside id="console-sidebar" ref={sidebar} className={`sidebar ${mobileOpen ? 'open' : ''}`}><div className="sidebar-brand"><div className="brand-mark">N</div><div><div className="brand-name">{discovery.app.name}</div><small>{discovery.app.version || 'Management'}</small></div></div>
-      <div className="nav-label">{t('控制台')}</div><nav className="nav-list">{pages.map(key => { const info = pageInfo[key]; const Icon = info.icon; return <button key={key} aria-current={key === page ? 'page' : undefined} className={`nav-item ${key === page ? 'active' : ''}`} aria-label={t(info.label)} title={collapsed ? t(info.label) : undefined} onClick={() => { if (key !== page || showInstall) { if (!canDiscardDraft()) return; selectPage(key); } setMobileOpen(false); }}><Icon /><span>{t(info.label)}</span>{key === page && <ChevronRight size={14} style={{ marginLeft: 'auto' }} />}</button>; })}
-        <button type="button" className="nav-item" title={t('安装命令')} aria-label={t('安装命令')}
-          onClick={() => { if (canDiscardDraft()) { setShowInstall(true); setMobileOpen(false); } }}><CircleHelp /><span>{t('安装命令')}</span></button>
+      <div className="nav-label">{t('控制台')}</div><nav className="nav-list">{pages.map(key => { const info = pageInfo[key]; const Icon = info.icon; return <button key={key} aria-current={key === page ? 'page' : undefined} className={`nav-item ${key === page ? 'active' : ''}`} aria-label={t(info.label)} title={collapsed ? t(info.label) : undefined} onClick={() => { if (key !== page) { if (!canDiscardDraft()) return; selectPage(key); } setMobileOpen(false); }}><Icon /><span>{t(info.label)}</span>{key === page && <ChevronRight size={14} style={{ marginLeft: 'auto' }} />}</button>; })}
+
       </nav>
       <div className="sidebar-foot"><div className="identity"><strong>{discovery.session.username || t('已认证用户')}</strong><span>{discovery.session.is_admin ? t('系统管理员') : discovery.session.kind || t('用户')}</span></div></div>
     </aside>
     <main className="main" ref={main}><header className="topbar"><button className="icon-btn mobile-menu" ref={menuTrigger} onClick={() => setMobileOpen(true)} aria-label={t('打开菜单')} aria-controls="console-sidebar" aria-expanded={mobileOpen}><Menu /></button><button className="icon-btn desktop-menu" type="button" onClick={() => setCollapsed(value => !value)}
       aria-label={t(collapsed ? '展开菜单' : '折叠菜单')} aria-controls="console-sidebar" aria-expanded={!collapsed}><Menu /></button><span className="topbar-title">{currentInfo && t(currentInfo.label)}</span><div className="topbar-actions">
-      <button className="icon-btn" type="button" onClick={() => { if (canDiscardDraft()) setShowInstall(true); }} title={t('帮助')} aria-label={t('帮助')}><CircleHelp /></button>
+      <button className="icon-btn" type="button" onClick={() => { if (canDiscardDraft()) selectPage('install'); }} title={t('帮助')} aria-label={t('帮助')}><CircleHelp /></button>
       <button className="icon-btn" type="button" onClick={() => setShowContract(true)}
         title={t('管理接口信息')} aria-label={t('管理接口信息')}><Info /></button>
       <button className="icon-btn" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')} title={language === 'zh' ? 'English' : '中文'} aria-label={t('切换语言')}><Languages /></button>
@@ -189,7 +191,11 @@ function AppContent() {
       <button className="btn" type="button" onClick={() => window.location.reload()}><RefreshCw />{t('刷新')}</button>
     </div>}
     <section className="content">
-      {showInstall ? <InstallCommands discovery={discovery} notify={notify} onClose={() => setShowInstall(false)} />
+      {page === 'install' ? <InstallCommands discovery={discovery} notify={notify} onClose={() => {
+        const previous = lastManagementPage.current;
+        if (previous && pages.includes(previous)) selectPage(previous);
+        else if (pages[0] !== 'install') selectPage(pages[0]);
+      }} />
         : pages.includes(page) && <div key={page + pageRevision}>{renderPage(page, discovery, actions, notify)}</div>}
     </section></main>
     {scrolled && <button className="btn back-to-top" type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
@@ -199,13 +205,13 @@ function AppContent() {
       <dl className="detail-grid">
         <div><dt>{t('版本')}</dt><dd>{discovery.app.version}</dd></div>
         <div><dt>{t('管理接口路径')}</dt><dd><code>{discovery.routes.management_api_base || discovery.routes.api_base}</code></dd></div>
-        <div><dt>{t('可见页面')}</dt><dd>{pages.length + 1}</dd></div>
+        <div><dt>{t('可见页面')}</dt><dd>{pages.length}</dd></div>
         <div><dt>{t('可用接口操作')}</dt><dd>{discovery.actionCount}</dd></div>
       </dl>
       <h3>{t('可见页面')}</h3>
       <ul className="contract-pages">{pages.map(key => <li key={key}>
         <button className="btn" onClick={() => { if (canDiscardDraft()) { selectPage(key); setShowContract(false); } }}>{t(pageInfo[key].label)}</button>
-      </li>)}<li><button className="btn" onClick={() => { if (canDiscardDraft()) { setShowInstall(true); setShowContract(false); } }}>{t('安装命令')}</button></li></ul>
+      </li>)}</ul>
     </Drawer>}
     {confirmReset && <ConfirmDialog title={t('恢复默认页面设置')} message={t('恢复默认显示列并清除当前页面的筛选和分页设置。')} danger={false}
       onCancel={() => setConfirmReset(false)} onConfirm={() => {
@@ -218,7 +224,7 @@ function AppContent() {
   </div>;
 }
 
-function renderPage(page: PageKey, discovery: Discovery, actions: ReturnType<typeof actionMap>, notify: (message: string, type?: 'success' | 'error') => void) {
+function renderPage(page: Exclude<PageKey, 'install'>, discovery: Discovery, actions: ReturnType<typeof actionMap>, notify: (message: string, type?: 'success' | 'error') => void) {
   if (page === 'security') return <SecurityKeys base={discovery.app.web_base_url} notify={notify} />;
   if (page === 'dashboard') return <Dashboard discovery={discovery} actions={actions} notify={notify} />;
   if (page === 'settings') return <GlobalSettings discovery={discovery} actions={actions} notify={notify} />;
