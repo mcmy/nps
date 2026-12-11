@@ -60,7 +60,7 @@
 
     function defaultForm(ctx) {
         prepare(ctx);
-        return {run: 'temp', os: ctx._windows ? 'powershell' : 'linux', bin: 'dot', binPath: '', dockerImage: '', named: false, name: '', asClient: false, pipes: 'single', scheduler: '',
+        return {run: 'temp', os: ctx._windows ? 'powershell' : 'linux', bin: 'plain', binPath: '', dockerImage: '', named: false, name: '', asClient: false, pipes: 'single', scheduler: '',
             paths: [newPath(ctx._primary)], access: ctx.kind === 'tunnel' ? [newAccess(ctx)] : []};
     }
 

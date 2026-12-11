@@ -136,7 +136,7 @@ function LaunchForm({ core, data, save, notify }: {
           value !== 'linux' && entry.type === 'transparent' ? { ...entry, type: 'mixed' } : entry),
       }))} />
       {form.run === 'docker' ? <Text label={t('Docker 镜像')} name="dockerImage" value={form.dockerImage} placeholder={core.NPC_IMAGE} change={value => change('dockerImage', value)} /> :
-        <Select label={t('程序路径')} name="bin" value={form.bin} choices={['dot', 'plain', 'custom']} change={value => change('bin', value)} />}
+        <Select label={t('程序路径')} name="bin" value={form.bin} choices={['plain', 'dot', 'custom']} labels={{ plain: 'npc', dot: form.os === 'cmd' || form.os === 'powershell' ? '.\\npc.exe' : './npc', custom: t('自定义路径') }} change={value => change('bin', value)} />}
       {form.run !== 'docker' && form.bin === 'custom' && <Text label={t('自定义路径')} value={form.binPath} change={value => change('binPath', value)} />}
       <Select label={t('连接模式')} value={form.pipes} choices={['single', 'multi']} change={value => change('pipes', value)} />
       <Select label={t('上行调度')} value={form.scheduler} choices={core.SCHEDULERS} change={value => change('scheduler', value)} />

@@ -193,10 +193,10 @@ function TrendPanel({ history, t }: { history: AnyRecord[]; t: (source: string) 
   const active = selected == null ? samples.length - 1 : Math.min(selected, samples.length - 1);
   return <section className="trend-panel"><h3>{t('历史趋势')}</h3>
     <div className="trend-samples row-actions">
-      <label>{t('采样时间')} <input type="range" min={0} max={samples.length - 1} value={active}
+      <label>{t('采样时间')} <input type="range" aria-valuetext={samples[active]?.time} min={0} max={samples.length - 1} value={active}
         onChange={event => setSelected(Number(event.target.value))} /></label>
       <output>{samples[active]?.time || `${active + 1} / ${samples.length}`}</output>
-      {selected != null && <button className="btn" onClick={() => setSelected(undefined)}>{t('最新采样')}</button>}
+      <button type="button" className="btn" aria-pressed={selected == null} onClick={() => setSelected(undefined)}>{t('最新采样')}</button>
     </div>
     <div className="trend-grid">{series.map(([label, key, suffix]) => {
       const values = samples.map(sample => Number(sample[key] ?? parseLoad(sample.load)[key] ?? 0));
