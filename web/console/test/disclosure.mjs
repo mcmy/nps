@@ -48,7 +48,7 @@ export async function verifyFormDisclosure(browser, panel) {
     ]) {
       for (const [index, id] of [client, tunnel, host].entries()) {
         await button(navigation, pages[index]).click();
-        const row = page.locator('#resource-' + id);
+        const row = index === 2 ? page.locator('.host-site-row').filter({ hasText: 'disclosure.example' }) : page.locator('#resource-' + id);
         await row.waitFor();
         const toolbar = page.locator('.resource-page > .toolbar');
         const search = toolbar.getByRole('textbox');
@@ -81,6 +81,7 @@ export async function verifyFormDisclosure(browser, panel) {
           if (trigger === editRow) await search.fill('');
           await page.setViewportSize({ width, height: width === 375 ? 812 : 840 });
           await trigger.press('Enter');
+          if (index === 2 && trigger === editRow) await button(drawer.locator('.site-panel-rule'), edit).click();
           await tabs.waitFor();
           await drawer.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
           const firstTab = tabs.getByRole('tab').first();
@@ -148,6 +149,10 @@ export async function verifyFormDisclosure(browser, panel) {
           await collapseButton.click();
           assert.equal(await lastTab.getAttribute('aria-controls'), await visiblePanels.getAttribute('id'));
           await page.keyboard.press('Escape');
+          if (index === 2 && trigger === editRow) {
+            await drawer.locator('.site-panel').waitFor();
+            await page.keyboard.press('Escape');
+          }
           await drawer.waitFor({ state: 'detached' });
           assert(await focused(trigger));
         }

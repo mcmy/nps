@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { actionRequest } from '../lib/api';
 import { useDraft, useSaveShortcut, canDiscardDraft } from '../lib/draft';
-import { copyText } from '../lib/clipboard';
+import CopyButton from './CopyButton';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
 import type { Resource } from '../lib/resourceForms';
 import { useI18n } from '../lib/i18n';
@@ -59,8 +59,7 @@ function LaunchSummaryOutput({ discovery, resource, id, notify, onEdit }: {
     <p>{t('生成命令包含密钥，请妥善保管。')}</p>
     <pre className="console-output">{command}</pre>
     <div className="row-actions">
-      <button type="button" className="btn" onClick={() => void copyText(command)
-        .then(() => notify(t('已复制'))).catch(error => notify(error.message, 'error'))}>{t('复制命令')}</button>
+      <CopyButton label="复制命令" value={command} notify={notify} />
       <button type="button" className="btn" onClick={onEdit}>{t('编辑命令')}</button>
     </div>
   </>;
@@ -123,10 +122,6 @@ function LaunchForm({ core, data, save, notify }: {
     <button className="btn danger" type="button" disabled={key === 'paths' && form.paths.length === 1} onClick={() => remove(key, index)}>{t('删除')}</button>
   </div>;
 
-  async function copy(text: string) {
-    try { await copyText(text); notify(t('已复制')); }
-    catch (error) { notify((error as Error).message, 'error'); }
-  }
 
   return <fieldset className="editor-fields launch-editor" disabled={saving} aria-busy={saving}>
     <div className="form-grid">
@@ -225,14 +220,14 @@ function LaunchForm({ core, data, save, notify }: {
       <p>{t('生成命令包含密钥，请妥善保管。')}</p>
       {[output.link, ...output.access].map((link, index) => <div className="row-actions" key={index}>
         <input aria-label={t(index ? '访问链接' : '连接链接')} readOnly value={link} />
-        <button className="btn" onClick={() => void copy(link)}>{t('复制')}</button>
+        <CopyButton label={index ? "复制访问链接" : "复制连接链接"} value={link} notify={notify} />
       </div>)}
       <div className="row-actions">{(['one', 'multi', 'jsonc', 'base64'] as const).map((kind, index) =>
         <button className={`btn ${tab === kind ? 'primary' : ''}`} aria-pressed={tab === kind} key={kind}
           onClick={() => setTab(kind)}>{[t('单行'), t('多行'), 'JSONC', 'Base64'][index]}</button>)}</div>
       <pre className="console-output" data-output={tab}>{output[tab]}</pre>
       <div className="row-actions">
-        <button className="btn" type="button" onClick={() => void copy(output[tab])}>{t('复制')}</button>
+        <CopyButton label="复制生成结果" value={output[tab]} notify={notify} />
         <button className="btn" type="button" onClick={() => setForm(core.defaultForm(context))}>{t('恢复默认')}</button>
         {save && <button className="btn primary" type="button" disabled={saving || errors.length > 0}
           onClick={() => void saveForm()}>{t(saving ? '保存中…' : '保存')}</button>}

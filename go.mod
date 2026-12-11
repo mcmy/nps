@@ -117,3 +117,5 @@ require (
 replace github.com/djylb/byterate => ./third_party/byterate
 
 replace github.com/zmuxio/zmux-go => ./third_party/zmux-go
+
+replace github.com/djylb/holepunch => ./third_party/holepunch

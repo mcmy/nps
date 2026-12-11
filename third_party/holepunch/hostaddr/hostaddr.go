@@ -1,0 +1,181 @@
+// Package hostaddr lists the addresses of this host's network interfaces
+// and tells what kind of network each one is on: loopback, a LAN, the public
+// Internet, or an overlay — a tunnel or mesh VPN.
+//
+// The kind matters to a peer-to-peer program: a LAN address reaches peers on
+// the same network directly, a public one is the host itself on the
+// Internet, and an overlay address reaches peers only through the overlay,
+// which may relay. Overlays are recognised by interface name, by
+// point-to-point links that carry a private address, and by the shared
+// address space 100.64.0.0/10 used by overlays and carrier-grade NATs.
+// Container and virtual-machine bridges are LANs: traffic over them is
+// direct, between a host and its containers or machines.
+//
+// The package reads the host's state with github.com/djylb/netmon. Apart from
+// Watch, it starts no goroutine and keeps no state.
+package hostaddr
+
+import (
+	"net"
+	"net/netip"
+	"strings"
+
+	"github.com/djylb/netmon"
+)
+
+// Kind is the kind of network an address is on.
+type Kind uint8
+
+// Kinds.
+const (
+	Loopback Kind = iota + 1 // on a loopback interface, or a loopback address
+	LAN                      // a private or link-local address (RFC 1918, ULA, link-local) on a local network
+	Public                   // a global address on a local network: the host is on the Internet without NAT
+	Overlay                  // on a tunnel or overlay interface, or in 100.64.0.0/10
+)
+
+// String returns the kind's name: loopback, lan, public or overlay.
+func (k Kind) String() string {
+	switch k {
+	case Loopback:
+		return "loopback"
+	case LAN:
+		return "lan"
+	case Public:
+		return "public"
+	case Overlay:
+		return "overlay"
+	}
+	return "unknown"
+}
+
+// Addr is one address of an interface.
+type Addr struct {
+	Prefix    netip.Prefix // the address with its prefix length; IPv4-mapped addresses unmapped, no zone
+	Interface string       // the interface's name, which is the zone of a link-local IPv6 address
+	Up        bool         // the interface is up
+	Kind      Kind
+}
+
+// Addr returns the address.
+func (a Addr) Addr() netip.Addr { return a.Prefix.Addr() }
+
+// Usable reports whether a is a live address of a real network: on an
+// interface that is up, and not loopback.
+func (a Addr) Usable() bool { return a.Up && a.Kind != Loopback }
+
+// List returns the addresses of the host's interfaces, classified.
+func List() ([]Addr, error) {
+	ifaces, addrs, err := Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	return Classify(ifaces, addrs), nil
+}
+
+// Interfaces returns the host's network interfaces and, at the same index,
+// each one's addresses with their prefixes. Where the system refuses the
+// standard library's interface list (Android 11 and later to ordinary apps,
+// some sandboxes), the list comes from netmon.Interfaces: the interfaces
+// that have an address, reported up, with the loopback and point-to-point
+// flags their addresses show.
+func Interfaces() ([]net.Interface, [][]netip.Prefix, error) {
+	ifaces, err := netmon.Interfaces()
+	if err != nil {
+		return nil, nil, err
+	}
+	list, err := netmon.Addresses(ifaces)
+	if err != nil {
+		return nil, nil, err
+	}
+	at := make(map[int]int, len(ifaces)) // interface index -> position
+	for i, ifc := range ifaces {
+		at[ifc.Index] = i
+	}
+	addrs := make([][]netip.Prefix, len(ifaces))
+	for _, a := range list {
+		if i, ok := at[a.InterfaceIndex]; ok {
+			addrs[i] = append(addrs[i], a.Prefix)
+		}
+	}
+	return ifaces, addrs, nil
+}
+
+// Classify classifies interface addresses given in the form Interfaces
+// returns them. Addresses without an interface at their index belong to an
+// unnamed interface that is up.
+func Classify(ifaces []net.Interface, addrs [][]netip.Prefix) []Addr {
+	var out []Addr
+	for i, list := range addrs {
+		ifc := net.Interface{Flags: net.FlagUp}
+		if i < len(ifaces) {
+			ifc = ifaces[i]
+		}
+		for _, p := range list {
+			a := p.Addr().Unmap().WithZone("")
+			if !a.IsValid() {
+				continue
+			}
+			bits := p.Bits()
+			if p.Addr().Is4In6() && bits >= 96 {
+				bits -= 96
+			}
+			out = append(out, Addr{
+				Prefix:    netip.PrefixFrom(a, min(bits, a.BitLen())),
+				Interface: ifc.Name,
+				Up:        ifc.Flags&net.FlagUp != 0,
+				Kind:      KindOf(ifc, a),
+			})
+		}
+	}
+	return out
+}
+
+// KindOf classifies a, an address of interface ifc.
+func KindOf(ifc net.Interface, a netip.Addr) Kind {
+	a = a.Unmap()
+	switch {
+	case ifc.Flags&net.FlagLoopback != 0 || a.IsLoopback():
+		return Loopback
+	case IsOverlay(ifc, a):
+		return Overlay
+	case a.IsGlobalUnicast() && !a.IsPrivate():
+		return Public
+	}
+	return LAN
+}
+
+// IsOverlay reports whether a, an address of interface ifc, is an overlay
+// address: on an interface whose name marks a tunnel or overlay (see
+// OverlayName), on a point-to-point interface unless a is a public address
+// — the link of a PPPoE or cellular uplink carries the host's own public
+// address — or in the shared space 100.64.0.0/10, used by overlays
+// and carrier-grade NATs.
+func IsOverlay(ifc net.Interface, a netip.Addr) bool {
+	a = a.Unmap()
+	return inCGN(a) || OverlayName(ifc.Name) ||
+		ifc.Flags&net.FlagPointToPoint != 0 && (!a.IsGlobalUnicast() || a.IsPrivate() || a.IsLinkLocalUnicast())
+}
+
+// OverlayName reports whether an interface name marks a tunnel or overlay
+// interface. It matches the prefixes "tailscale", "utun", "wg", "zt",
+// "zerotier" and "tun" case-insensitively.
+func OverlayName(name string) bool {
+	name = strings.ToLower(name)
+	for _, p := range [...]string{"tailscale", "utun", "wg", "zt", "zerotier", "tun"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// inCGN reports whether a is in the RFC 6598 shared address space
+// 100.64.0.0/10.
+func inCGN(a netip.Addr) bool {
+	if !a.Is4() {
+		return false
+	}
+	b := a.As4()
+	return b[0] == 100 && b[1]&0xC0 == 64
+}

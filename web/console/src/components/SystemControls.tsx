@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { actionRequest, consoleFetch, pageData } from '../lib/api';
 import { getLaunchCore, type LaunchCore } from '../lib/launch';
 import { useDraft, useSaveShortcut } from '../lib/draft';
-import { copyText } from '../lib/clipboard';
+import CopyButton from './CopyButton';
 import { useI18n } from '../lib/i18n';
 import type { ActionEntry, AnyRecord, Discovery } from '../lib/types';
 import { ConfirmDialog } from './Overlay';
@@ -195,10 +195,7 @@ export function InstallCommands({ discovery, notify, onClose }: { discovery: Dis
       {core && !command && <p role="alert">{t('请输入有效的 Docker 镜像名')}</p>}
       <pre id="server-docker-command" className="console-output">{command}</pre>
       <div className="row-actions">
-        <button className="btn" disabled={!command} onClick={async () => {
-          try { await copyText(command); notify(t('已复制')); }
-          catch (error) { notify((error as Error).message, 'error'); }
-        }}>{t('复制')}</button>
+        <CopyButton label="复制命令" value={command} notify={notify} disabled={!command} />
         <a className="btn" href="https://d-jy.net/docs/nps/" target="_blank" rel="noreferrer">{t('项目文档')}</a>
       </div>
     </section>
