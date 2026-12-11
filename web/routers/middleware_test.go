@@ -16,6 +16,7 @@ import (
 	"github.com/djylb/nps/lib/runenv"
 	"github.com/djylb/nps/lib/servercfg"
 	"github.com/djylb/nps/lib/version"
+	"github.com/djylb/nps/server"
 	webapi "github.com/djylb/nps/web/api"
 	webservice "github.com/djylb/nps/web/service"
 	"github.com/gin-gonic/gin"
@@ -168,6 +169,56 @@ func TestManagedClientLinkRequiresAdmin(t *testing.T) {
 	}
 	if stored, err := f.db.GetTask(id); err != nil || stored != task {
 		t.Fatalf("denied mutation changed the managed rule: %v", err)
+	}
+}
+
+func TestListClientLinksByRoleAndMode(t *testing.T) {
+	f := newRequestParamFixture(t)
+	const id = 215
+	task := &model.Tunnel{Id: id, Client: f.clientA, LinkClientID: f.clientB.Id, Mode: model.ModeClientLink,
+		ServerIp: "127.0.0.1", Port: 19090, LinkTargetPort: 19091, LinkMode: "relay", LinkProtocol: "tcp", Target: &model.Target{}}
+	if err := f.db.NewTask(task); err != nil {
+		t.Fatal(err)
+	}
+	identity := testIdentity()
+	runtime := server.New(f.db, server.Config{Identity: identity})
+	t.Cleanup(func() { _ = runtime.Close() })
+	handler, err := Init(f.db, identity, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := sessionCookiesFromIdentity(t, servercfg.Current(), (&webservice.SessionIdentity{
+		Authenticated: true, IsAdmin: true, Username: "admin", Roles: []string{"admin"},
+	}).Normalize())
+	for _, tc := range []struct {
+		name              string
+		cookies           []*http.Cookie
+		mode, offset      string
+		wantID, wantTotal int
+	}{
+		{"admin all first page", admin, "all", "0", 201, 2},
+		{"admin all second page", admin, "all", "1", id, 2},
+		{"admin client links", admin, model.ModeClientLink, "0", id, 1},
+		{"user all first page", f.cookies, "all", "0", 201, 1},
+		{"user all second page", f.cookies, "all", "1", 0, 1},
+		{"user client links", f.cookies, model.ModeClientLink, "0", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := performFormRequest(handler, http.MethodPost, "/api/v1/index/gettunnel", tc.cookies, map[string]string{
+				"type": tc.mode, "client_id": strconv.Itoa(f.clientA.Id), "offset": tc.offset, "limit": "1", "sort": "Id", "order": "asc",
+			})
+			var table struct {
+				Rows  []struct{ Id int }
+				Total int
+			}
+			if err := json.Unmarshal(resp.Body.Bytes(), &table); err != nil || resp.Code != http.StatusOK {
+				t.Fatalf("list response: HTTP %d, %s (%v)", resp.Code, resp.Body.String(), err)
+			}
+			if table.Total != tc.wantTotal || tc.wantID == 0 && len(table.Rows) != 0 ||
+				tc.wantID != 0 && (len(table.Rows) != 1 || table.Rows[0].Id != tc.wantID) {
+				t.Fatalf("got %+v, want row ID %d and total %d", table, tc.wantID, tc.wantTotal)
+			}
+		})
 	}
 }
 
