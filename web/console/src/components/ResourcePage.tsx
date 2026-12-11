@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, Ban, ChevronDown, Copy, Edit3, ExternalLink, GripVertical, Eye, Globe2 as GlobeIcon, MoreHorizontal, Network as NetworkIcon, Play, Plus, QrCode, RotateCcw, Search, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionRequest, normalizeLegacyKeys, pageData, request, requestBlob } from '../lib/api';
 import { copyText } from '../lib/clipboard';
@@ -359,7 +359,7 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
       {spec.resource === 'clients' && has('clear') && <button className="btn" onClick={() => ask({ id: 0, remark: t('全部客户端') }, 'clear')}><RotateCcw />{t('全部重置流量')}</button>}
       {clientManagement && has('ping') && <button className="btn" disabled={!pingable.length || pingable.some(item => pingResults[resourceID(item)] === '…')}
         onClick={() => void Promise.all(pingable.map(ping))}><Activity />{t('测试可见客户端')}</button>}
-      {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(''); setTool({ kind: 'routes' }); }}>{t('路由命中测试')}</button>}
+      {spec.resource === 'hosts' && has('match') && <button className="icon-btn" title={t('路由命中测试')} aria-label={t('路由命中测试')} onClick={() => { setRouteHost(''); setTool({ kind: 'routes' }); }}><Search /></button>}
       {has('create') && <button className="btn primary" onClick={() => openEditor({ kind: 'create', mode: spec.resource === 'tunnels' ? createMode : undefined, clientID: clientFilter })}><Plus />{t('新增')}</button>}
     </div></header>
     {traffic && discovery.session.is_admin && <details className="panel traffic-panel"><summary><ChevronDown />{t('服务端转发流量')}<span>{formatBytes(traffic.in + traffic.out)}</span></summary>
@@ -413,13 +413,9 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         return <Fragment key={site}>
         {site && <tr className="site-heading"><th colSpan={columns.length + (canBatch ? 2 : 1)}><div className="row-actions">
           <strong>{rows[0].host}</strong>
-          {siteLink && <a className="btn" href={siteLink} target="_blank" rel="noreferrer">{t('打开站点')}</a>}
-          {has('create') && <button className="btn" onClick={() => openEditor({ kind: 'create', host: rows[0].host, clientID: clientFilter, scheme: rows[0].scheme })}>{t('添加该站点路由')}</button>}
-          {has('match') && <button className="btn" onClick={() => { setRouteHost(rows[0].host); setTool({ kind: 'routes', scheme: rows[0].scheme }); }}>{t('路由与继承')}</button>}
-        </div>{has('match') && !site.startsWith('*') && <HostInheritance actions={actions} host={rows[0].host}
-          scheme={rows[0].scheme} clientID={clientFilter} revision={routeRevision} busy={busy} onLocate={locateRoute}
-          onOverride={(scheme, location) => openEditor({ kind: 'create', host: rows[0].host, scheme, location, clientID: clientFilter })}
-          onExclude={(id, host, exclude) => void alterRoute('exclude', id, { host, exclude })} />}
+          {siteLink && <a className="icon-btn" title={t('打开站点')} aria-label={t('打开站点')} href={siteLink} target="_blank" rel="noreferrer"><ExternalLink /></a>}
+          {has('create') && <button className="icon-btn" title={t('添加该站点路由')} aria-label={t('添加该站点路由')} onClick={() => openEditor({ kind: 'create', host: rows[0].host, clientID: clientFilter, scheme: rows[0].scheme })}><Plus /></button>}
+        </div>
         </th></tr>}
         {rows.map(item => {
           const peer = peers.indexOf(item);
@@ -456,10 +452,9 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
         {spec.resource === 'clients' && mutable(item) && has('upgrade') && item.can_update && <button className="btn" onClick={() => ask(item, 'upgrade')}>{t('升级客户端')}</button>}
         {launchAvailable(discovery, spec.resource, item) &&
           <button className="icon-btn" aria-label={t('连接命令')} title={t('连接命令')} onClick={() => setTool({ kind: 'launch', id: item.id })}><Terminal /></button>}
-        {spec.resource === 'hosts' && has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme, location: routeSamplePath(item.location) }); }}>{t('路由')}</button>}
-        {routeLink && <a className="btn" href={routeLink} target="_blank" rel="noreferrer">{t('打开路由')}</a>}
+        {routeLink && <a className="icon-btn" title={t('打开路由')} aria-label={t('打开路由')} href={routeLink} target="_blank" rel="noreferrer"><ExternalLink /></a>}
         {peer >= 0 && peers.length > 1 && <div className="row-actions">
-          <button type="button" className="btn route-grip" draggable={!busy}
+          <button type="button" className="icon-btn route-grip" title={t('拖动排序')} aria-label={t('拖动排序')} disabled={busy} draggable={!busy}
             onDragStart={event => { event.dataTransfer.setData(routeDragType, String(item.id)); event.dataTransfer.effectAllowed = 'move'; setDragID(item.id); }}
             onDragEnd={() => setDragID(0)}
             onKeyDown={event => {
@@ -467,17 +462,10 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
                 event.preventDefault();
                 void alterRoute('move', item.id, { dir: event.key === 'ArrowUp' ? 'up' : 'down' });
               }
-            }}>{t('拖动排序')}</button>
+            }}><GripVertical /></button>
           <button type="button" className="icon-btn" title={t('上移')} aria-label={t('上移')} disabled={busy || peer === 0} onClick={() => void alterRoute('move', item.id, { dir: 'up' })}><ArrowUp /></button>
           <button type="button" className="icon-btn" title={t('下移')} aria-label={t('下移')} disabled={busy || peer === peers.length - 1} onClick={() => void alterRoute('move', item.id, { dir: 'down' })}><ArrowDown /></button>
         </div>}
-        {item.subtree && <details className="route-reach"><summary>{t('继承范围')}</summary>
-          <p>{t('继承到子域名')} · {item.inherited_hosts?.join(', ') || '—'}</p>
-          {item.overriding_hosts?.length > 0 && <p>{t('覆盖的条目')} · {item.overriding_hosts.join(', ')}</p>}
-          {item.subtree_exclude?.length > 0 && <ul>{item.subtree_exclude.map((host: string) => <li key={host}>{host}
-            {has('exclude') && <button className="btn" disabled={busy} onClick={() => void alterRoute('exclude', item.id, { host, exclude: false })}>{t('恢复继承')}</button>}
-          </li>)}</ul>}
-        </details>}
         {spec.resource === 'clients' && <>{copy('复制验证密钥', !item.no_store && item.verify_key)}{copy('复制地址', item.addr)}</>}
         {spec.resource === 'tunnels' && <>
           {copy('复制入口地址', ['tcp', 'udp'].includes(item.mode) && tunnelAddress(item, network.ip))}
@@ -500,6 +488,31 @@ export default function ResourcePage({ discovery, actions, spec, notify }: Props
           </tr>}
           </Fragment>;
         })}
+        {site && (has('match') || rows.some(row => row.subtree)) && <tr className="site-info-row"><td colSpan={columns.length + (canBatch ? 2 : 1)}>
+          <details className="site-tools">
+            <summary><ChevronDown />{t('路由与继承')}</summary>
+            <div className="site-tools-body">
+              {has('match') && <>
+                <button className="btn" onClick={() => { setRouteHost(rows[0].host); setTool({ kind: 'routes', scheme: rows[0].scheme }); }}><Search />{t('路由命中测试')}</button>
+                {!site.startsWith('*') && <HostInheritance actions={actions} host={rows[0].host}
+                  scheme={rows[0].scheme} clientID={clientFilter} revision={routeRevision} busy={busy} onLocate={locateRoute}
+                  onOverride={(scheme, location) => openEditor({ kind: 'create', host: rows[0].host, scheme, location, clientID: clientFilter })}
+                  onExclude={(id, host, exclude) => void alterRoute('exclude', id, { host, exclude })} />}
+              </>}
+              {rows.filter(item => has('match') || item.subtree).map(item => <div key={item.id} className="site-route-tools">
+                <strong>#{item.id} · {item.location || '/'}</strong>
+                {has('match') && <button className="btn" onClick={() => { setRouteHost(item.host); setTool({ kind: 'routes', scheme: item.scheme, location: routeSamplePath(item.location) }); }}><Search />{t('路由')}</button>}
+                {item.subtree && <details className="route-reach"><summary>{t('继承范围')}</summary>
+                  <p>{t('继承到子域名')} · {item.inherited_hosts?.join(', ') || '—'}</p>
+                  {item.overriding_hosts?.length > 0 && <p>{t('覆盖的条目')} · {item.overriding_hosts.join(', ')}</p>}
+                  {item.subtree_exclude?.length > 0 && <ul>{item.subtree_exclude.map((host: string) => <li key={host}>{host}
+                    {has('exclude') && <button className="btn" disabled={busy} onClick={() => void alterRoute('exclude', item.id, { host, exclude: false })}>{t('恢复继承')}</button>}
+                  </li>)}</ul>}
+                </details>}
+              </div>)}
+            </div>
+          </details>
+        </td></tr>}
       </Fragment>;
       })}
     </tbody></table>{!loading && items.length === 0 && <div className="empty"><Search /><div>{t('没有匹配的数据')}</div></div>}</div>
