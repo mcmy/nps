@@ -61,7 +61,7 @@ docker restart nps
 先下载 npc（这是 x86_64 机器的包，ARM64 机器把文件名换成 `linux_arm64_client.tar.gz`，其他架构见[安装指南](/getting-started/install.md)）：
 
 ```bash
-wget https://github.com/djylb/nps/releases/latest/download/linux_amd64_client.tar.gz
+wget https://github.com/mcmy/nps/releases/latest/download/linux_amd64_client.tar.gz
 tar -xzf linux_amd64_client.tar.gz
 ```
 

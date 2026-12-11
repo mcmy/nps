@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+.f1'
       - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions: {}
@@ -45,9 +46,9 @@ jobs:
         run: |
           number='(0|[1-9][0-9]*)'
           identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-          pattern="^v$number\.$number\.$number(-$identifier(\.$identifier)*)?$"
+          pattern="^v$number\.$number\.$number(\.f1|-$identifier(\.$identifier)*)?$"
           if [[ ! "$TAG" =~ $pattern || ${#TAG} -gt 128 ]]; then
-            echo "::error::Expected vX.Y.Z or vX.Y.Z-prerelease (up to 128 characters)"
+            echo "::error::Expected vX.Y.Z, vX.Y.Z.f1 or vX.Y.Z-prerelease (up to 128 characters)"
             exit 1
           fi
           version=$(sed -n 's/^const VERSION = "\(.*\)"$/\1/p' lib/version/version.go)
@@ -317,6 +318,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           pattern: tag-release-*
@@ -340,8 +346,9 @@ jobs:
             gh release upload "$TAG" "${archives[@]}" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRERELEASE" "${latest[@]}"
           elif [[ "$result" == "release not found" ]]; then
+            git for-each-ref --format='%(contents)' "$GITHUB_REF" > "$RUNNER_TEMP/release-notes.md"
             gh release create "$TAG" "${archives[@]}" --repo "$GITHUB_REPOSITORY" \
-              --verify-tag --title "$TAG" --generate-notes --prerelease="$PRERELEASE" "${latest[@]}"
+              --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease="$PRERELEASE" "${latest[@]}"
           else
             printf '%s\n' "$result" >&2
             exit 1

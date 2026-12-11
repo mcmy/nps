@@ -189,7 +189,7 @@ func main() {
 
 	// 平台相关的服务设置
 	install.ConfigureService(svcConfig)
-	if !*disableRemote {
+	if !*disableRemote && install.HasSignedUpdateChannel() {
 		client.RemoteUpdate = func() error {
 			u, err := install.UpdateSelf("npc", svcConfig.Name)
 			if u == nil {

@@ -28,7 +28,7 @@
   ```
 
   已有的 `conf` 目录不会被覆盖，没有的配置参考文件会补上。如果你的 nps 比 0.34.8 还旧、而且不是用 `nps install` 装到系统目录的，网页文件可能没有更新，管理页面会报错（隧道不受影响），这时用发布包里的 `web` 目录手动覆盖；0.26 版本线的 `update` 要求已经执行过 `nps install`，否则请直接手动替换。
-- **手动替换**：到[发布页](https://github.com/djylb/nps/releases/latest)下载新版本，覆盖 `nps` 程序和 `web` 目录，步骤见[运维：手动替换程序](/guide/server/operations.md?id=手动替换程序)。
+- **手动替换**：到[发布页](https://github.com/mcmy/nps/releases/latest)下载新版本，覆盖 `nps` 程序和 `web` 目录，步骤见[运维：手动替换程序](/guide/server/operations.md?id=手动替换程序)。
 - **Docker 换镜像**：数据都在挂载的目录里，换镜像不丢配置。
 
   ```bash

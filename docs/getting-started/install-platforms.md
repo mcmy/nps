@@ -15,8 +15,8 @@
 
 在 Termux 里解压后运行，用法和 [Linux 发布包](/getting-started/install.md#release)相同。
 
-- [ARM64（Server）](https://github.com/djylb/nps/releases/latest/download/android_arm64_server.tar.gz)
-- [ARM64（Client）](https://github.com/djylb/nps/releases/latest/download/android_arm64_client.tar.gz)
+- [ARM64（Server）](https://github.com/mcmy/nps/releases/latest/download/android_arm64_server.tar.gz)
+- [ARM64（Client）](https://github.com/mcmy/nps/releases/latest/download/android_arm64_client.tar.gz)
 
 
 ## OpenWrt

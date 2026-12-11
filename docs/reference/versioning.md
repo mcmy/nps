@@ -12,6 +12,10 @@
 
 建议不要跨越过多版本一次升级，升级前阅读 [CHANGELOG](https://github.com/djylb/nps/blob/master/CHANGELOG.md)。升级步骤见[升级到 0.35](/guide/server/upgrade.md)。
 
+## mcmy/nps 分支版本
+
+`0.35.8.f1` 是基于上游 `0.35.8` 的分支版本，发布标签为 `v0.35.8.f1`。使用客户端互联时，请将 NPS 服务端和两端 NPC 均升级到这个版本，并使用加密核心连接。此版本从 [mcmy/nps Releases](https://github.com/mcmy/nps/releases) 手动更新，容器部署则拉取对应的 GHCR 镜像并重新部署。命令行和网页远程更新需要独立的签名更新通道，本次发布未配置该通道。
+
 ## 0.34 及更早的 npc 的兼容范围
 
 0.35 的 nps 只对 0.34 及更早的 npc 承诺下表第一行，其余不作保证，升级前请确认：

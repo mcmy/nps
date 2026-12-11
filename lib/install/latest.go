@@ -24,6 +24,9 @@ var latest struct {
 
 // fetchLatest queries the latest release version; tests replace it.
 var fetchLatest = func() (string, error) {
+	if !HasSignedUpdateChannel() {
+		return "", nil
+	}
 	return latestRelease(context.Background(), "nps")
 }
 

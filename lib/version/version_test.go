@@ -16,6 +16,9 @@ func TestCompare(t *testing.T) {
 		{"0.34.9-rc.1", "0.34.8", 1},
 		{"0.34.9-beta", "0.34.9-rc", -1},
 		{"0.34.9+build.5", "0.34.9", 0},
+		{"v0.35.8.f1", "0.35.8.f1", 0},
+		{"0.35.8.f1", "0.35.8", 1},
+		{"0.35.8.f1", "0.35.9", -1},
 	} {
 		if got := Compare(tc.a, tc.b); got != tc.want {
 			t.Fatalf("Compare(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)

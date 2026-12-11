@@ -44,6 +44,8 @@ docker run -d --restart=always --name npc --net=host ghcr.io/mcmy/nps-client:lat
 
 不支持 Windows，需要 root 权限。
 
+下列安装脚本用于上游版本。安装 mcmy/nps 的 `.f1` 版本请使用本仓库的[发布包](#release)或[容器镜像](#docker)。
+
 服务端：
 
 ```bash
@@ -85,7 +87,7 @@ wget -qO- https://fastly.jsdelivr.net/gh/djylb/nps@master/install.sh | sudo sh -
 
 ## 发布包
 
-下载地址是 `https://github.com/djylb/nps/releases/latest/download/文件名`，文件名按下表选。服务端包名以 `_server.tar.gz` 结尾，客户端以 `_client.tar.gz` 结尾。
+下载地址是 `https://github.com/mcmy/nps/releases/latest/download/文件名`，文件名按下表选。服务端包名以 `_server.tar.gz` 结尾，客户端以 `_client.tar.gz` 结尾。
 
 | 系统 | 架构 | 文件名前缀 |
 | --- | --- | --- |
@@ -95,12 +97,12 @@ wget -qO- https://fastly.jsdelivr.net/gh/djylb/nps@master/install.sh | sudo sh -
 | macOS | Intel / Apple 芯片 | `darwin_amd64`、`darwin_arm64` |
 | FreeBSD | x86_64 / x86 / ARM64 / ARM | `freebsd_amd64`、`freebsd_386`、`freebsd_arm64`、`freebsd_arm` |
 
-其他架构（MIPS、RISC-V、LoongArch 等）见[发布页](https://github.com/djylb/nps/releases/latest)。
+其他架构（MIPS、RISC-V、LoongArch 等）见[发布页](https://github.com/mcmy/nps/releases/latest)。
 
 例如 Linux x86_64 的服务端：
 
 ```bash
-wget https://github.com/djylb/nps/releases/latest/download/linux_amd64_server.tar.gz
+wget https://github.com/mcmy/nps/releases/latest/download/linux_amd64_server.tar.gz
 tar -xzf linux_amd64_server.tar.gz
 ```
 

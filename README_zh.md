@@ -94,7 +94,7 @@ sudo nps update-force
 > **提示：** 首次安装后请先编辑 `/etc/nps/conf/nps.conf`，确认配置无误后再执行 `nps start`。
 
 #### Windows
-> Windows 7 用户请使用 old 结尾版本 [64](https://github.com/djylb/nps/releases/latest/download/windows_amd64_server_old.tar.gz) / [32](https://github.com/djylb/nps/releases/latest/download/windows_386_server_old.tar.gz)
+> Windows 7 用户请使用 old 结尾版本 [64](https://github.com/mcmy/nps/releases/latest/download/windows_amd64_server_old.tar.gz) / [32](https://github.com/mcmy/nps/releases/latest/download/windows_386_server_old.tar.gz)
 > 请先补齐 SP1、系统补丁和根证书，详见 [Windows 7 系统更新与证书说明](docs/getting-started/install-windows.md#windows7)。
 ```powershell
 .\nps.exe install
@@ -121,7 +121,7 @@ sudo npc update-force
 > **提示：** `npc install` 命令中的参数请以 NPS Web 管理端客户端页面生成的命令为准。
 
 #### Windows
-> Windows 7 用户请使用 old 结尾版本 [64](https://github.com/djylb/nps/releases/latest/download/windows_amd64_client_old.tar.gz) / [32](https://github.com/djylb/nps/releases/latest/download/windows_386_client_old.tar.gz)
+> Windows 7 用户请使用 old 结尾版本 [64](https://github.com/mcmy/nps/releases/latest/download/windows_amd64_client_old.tar.gz) / [32](https://github.com/mcmy/nps/releases/latest/download/windows_386_client_old.tar.gz)
 > 请先补齐 SP1、系统补丁和根证书，详见 [Windows 7 系统更新与证书说明](docs/getting-started/install-windows.md#windows7)。
 ```powershell
 .\npc.exe install -launch="npc://YOUR_VKEY@203.0.113.10:8024?type=tls"

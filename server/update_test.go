@@ -80,6 +80,17 @@ func TestRequestClientUpdateIgnoresSelfUpdateSwitch(t *testing.T) {
 	}
 }
 
+func TestClientUpdateDisabled(t *testing.T) {
+	s := updateServer(t, "0.34.9", "0.35.0", false)
+	s.noClientUpdate = true
+	if s.ClientCanUpdate(1) {
+		t.Fatal("client update is available without an update channel")
+	}
+	if _, err := s.RequestClientUpdate(1); !errors.Is(err, bridge.ErrUpdateUnsupported) {
+		t.Fatalf("RequestClientUpdate = %v, want ErrUpdateUnsupported", err)
+	}
+}
+
 func TestUpdateSelfDisabled(t *testing.T) {
 	s := New(file.New(t.TempDir()), Config{CoreEntry: stubEntry{}, DisableRemoteUpdate: true})
 	t.Cleanup(func() { _ = s.Close() })

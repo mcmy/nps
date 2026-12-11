@@ -180,6 +180,10 @@ func splitVersion(v string) ([]int, string) {
 	parts := strings.Split(core, ".")
 	nums := make([]int, len(parts))
 	for i, p := range parts {
+		if i == 3 && len(parts) == 4 && p == "f1" {
+			nums[i] = 1
+			continue
+		}
 		nums[i], _ = strconv.Atoi(p)
 	}
 	return nums, pre

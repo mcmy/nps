@@ -60,6 +60,8 @@ type Config struct {
 	SelectMode bridge.SelectMode
 	// DisableRemoteUpdate keeps the web interface from updating the server.
 	DisableRemoteUpdate bool
+	// DisableClientUpdate keeps the web interface from updating connected NPCs.
+	DisableClientUpdate bool
 	// LatestVersion returns the latest release as last known, or "" when
 	// unknown, without waiting for the network; npc older than it can be
 	// updated from the web. Nil compares with the server's own version.
@@ -91,17 +93,18 @@ type ShapingStatusFunc func() (kind string, st shapebundle.Status)
 // serves, the web manager and the background work around them. Start starts
 // it, Close stops it and waits for everything it started.
 type Server struct {
-	db         *file.DbUtils
-	bridge     *bridge.Bridge
-	tasks      sync.Map   // task id -> proxy.Service, or nil for a task without a listener
-	tunnelMu   sync.Mutex // serializes listener and status transitions
-	hostCache  *httpproxy.Plans
-	transports bridge.Transports
-	ports      ports.Allowed
-	identity   *crypt.Identity
-	noUpdate   bool // remote update is disabled
-	accessLog  func(httpproxy.AccessRecord)
-	updating   atomic.Bool // an update runs
+	db             *file.DbUtils
+	bridge         *bridge.Bridge
+	tasks          sync.Map   // task id -> proxy.Service, or nil for a task without a listener
+	tunnelMu       sync.Mutex // serializes listener and status transitions
+	hostCache      *httpproxy.Plans
+	transports     bridge.Transports
+	ports          ports.Allowed
+	identity       *crypt.Identity
+	noUpdate       bool // remote update is disabled
+	noClientUpdate bool
+	accessLog      func(httpproxy.AccessRecord)
+	updating       atomic.Bool // an update runs
 
 	notFoundOnce sync.Once
 	notFoundSrv  *httpproxy.NotFound
@@ -126,15 +129,16 @@ type Server struct {
 // New returns a server of the entries in db; nothing runs before Start.
 func New(db *file.DbUtils, cfg Config) *Server {
 	s := &Server{
-		db:         db,
-		hostCache:  httpproxy.NewPlans(),
-		transports: cfg.Transports,
-		ports:      cfg.AllowedPorts,
-		identity:   cfg.Identity,
-		noUpdate:   cfg.DisableRemoteUpdate,
-		accessLog:  cfg.AccessLog,
-		shaping:    cfg.ShapingStatus,
-		shapingNow: cfg.ShapingReload,
+		db:             db,
+		hostCache:      httpproxy.NewPlans(),
+		transports:     cfg.Transports,
+		ports:          cfg.AllowedPorts,
+		identity:       cfg.Identity,
+		noUpdate:       cfg.DisableRemoteUpdate,
+		noClientUpdate: cfg.DisableClientUpdate,
+		accessLog:      cfg.AccessLog,
+		shaping:        cfg.ShapingStatus,
+		shapingNow:     cfg.ShapingReload,
 		// Once the server stops, its work may end with any error.
 		scope: lifecycle.New(context.Background(), lifecycle.CancelOnError().Expected(func(error) bool { return true })),
 	}
@@ -766,6 +770,9 @@ func (s *Server) VirtualServices() []bridge.VirtualService { return s.bridge.Vir
 // RequestClientUpdate asks the connected npc of client clientId to update
 // themselves; it returns how many were asked.
 func (s *Server) RequestClientUpdate(clientId int) (int, error) {
+	if s.noClientUpdate {
+		return 0, bridge.ErrUpdateUnsupported
+	}
 	return s.bridge.RequestClientUpdate(clientId)
 }
 
@@ -789,7 +796,7 @@ func (s *Server) TunnelPortAvailable(t *model.Tunnel) bool { return s.ports.Test
 // ClientCanUpdate reports whether a connected npc of client clientId can be
 // updated from the web.
 func (s *Server) ClientCanUpdate(clientId int) bool {
-	return s.bridge.ClientCanUpdate(clientId)
+	return !s.noClientUpdate && s.bridge.ClientCanUpdate(clientId)
 }
 
 // clientShaped sums the shaping statistics of a connected client that has

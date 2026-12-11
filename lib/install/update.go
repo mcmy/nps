@@ -338,7 +338,18 @@ func latestRelease(ctx context.Context, bin string) (string, error) {
 // newUpdater returns an updater of bin without files or journal. An update
 // always runs on somebody's request, hence the grants; force installs the
 // latest release even if it is not newer or failed before. Tests replace it.
-var newUpdater = releaseUpdater
+var newUpdater = func(bin string, force bool) (*selfupdate.Updater, error) {
+	if !HasSignedUpdateChannel() {
+		return nil, errors.New("this build has no signed update channel; download the new release from https://github.com/mcmy/nps/releases")
+	}
+	return releaseUpdater(bin, force)
+}
+
+// HasSignedUpdateChannel reports whether this build uses the upstream
+// manifest. The fork's .f1 releases are distributed manually.
+func HasSignedUpdateChannel() bool {
+	return !strings.HasSuffix(version.VERSION, ".f1")
+}
 
 func releaseUpdater(bin string, force bool) (*selfupdate.Updater, error) {
 	key, err := selfupdate.ParsePublicKey(ReleaseSigningKey)
