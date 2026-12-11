@@ -113,3 +113,5 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.68.0 // indirect
 )
+
+replace github.com/djylb/holepunch => ./third_party/holepunch
