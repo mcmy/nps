@@ -53,7 +53,7 @@ func TestListsSortCurrentRatesBeforePaging(t *testing.T) {
 					want[0], want[2] = want[2], want[0]
 				}
 				for offset := range 3 {
-					tunnels, n := s.ListTunnels(offset, 1, "tcp", 0, "", tc.field, order)
+					tunnels, n := s.ListTunnels(offset, 1, "tcp", 0, "", tc.field, order, false)
 					if n != 3 || len(tunnels) != 1 || tunnels[0].Id != want[offset] {
 						t.Fatalf("tunnels %s %s offset %d: %+v want %d", tc.field, order, offset, tunnels, want[offset])
 					}
@@ -81,7 +81,7 @@ func TestListsSortCurrentRatesBeforePaging(t *testing.T) {
 		if n != 1 || len(hosts) != 1 || hosts[0].Id != 2 {
 			t.Fatal("host scope/search changed")
 		}
-		tunnels, n := s.ListTunnels(0, 1, "tcp", 2, "", "speed", "desc")
+		tunnels, n := s.ListTunnels(0, 1, "tcp", 2, "", "speed", "desc", false)
 		if n != 1 || len(tunnels) != 1 || tunnels[0].Id != 2 {
 			t.Fatal("tunnel scope changed")
 		}

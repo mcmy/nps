@@ -10,7 +10,7 @@ import (
 )
 
 // ListTunnels returns a page of the tasks that match, and how many match.
-func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, search string, sortField string, order string) ([]*model.Tunnel, int) {
+func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, search string, sortField string, order string, includeClientLinks bool) ([]*model.Tunnel, int) {
 	if typeVal == model.ModeService {
 		return s.listServices(start, length, clientId)
 	}
@@ -30,7 +30,7 @@ func (s *Server) ListTunnels(start, length int, typeVal string, clientId int, se
 				continue
 			}
 			view := v.View()
-			if view.Mode == model.ModeClientLink && typeVal != model.ModeClientLink {
+			if view.Mode == model.ModeClientLink && !includeClientLinks {
 				continue
 			}
 			if view.Target == nil {

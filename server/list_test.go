@@ -62,7 +62,7 @@ func TestLoadMalformedData(t *testing.T) {
 		t.Fatalf("host 2 not completed: %v", err)
 	}
 	for _, field := range []string{"InletFlow", "TotalFlow", "FlowRemain", "Flow.FlowLimit", "Flow.TimeLimit", "Client.IsConnect"} {
-		s.ListTunnels(0, 10, "", 0, "", field, "asc")
+		s.ListTunnels(0, 10, "", 0, "", field, "asc", false)
 		s.ListHosts(0, 10, 0, "", field, "desc")
 		s.ListClients(0, 10, "", field, "asc", 0)
 	}
@@ -96,9 +96,33 @@ func TestListsSortBeforePaging(t *testing.T) {
 		t.Fatalf("clients page 2 = %d clients, want remarks c, d", len(clients))
 	}
 
-	tunnels, n := s.ListTunnels(0, 2, "tcp", 0, "", "Remark", "asc")
+	tunnels, n := s.ListTunnels(0, 2, "tcp", 0, "", "Remark", "asc", false)
 	if n != 3 || len(tunnels) != 2 || tunnels[0].Remark != "a" || tunnels[1].Remark != "c" {
 		t.Fatalf("tunnels page 1 = %d tunnels of %d", len(tunnels), n)
+	}
+}
+
+func TestListClientLinks(t *testing.T) {
+	s := loadTestData(t,
+		`[{"Id":1,"VerifyKey":"a"},{"Id":2,"VerifyKey":"b"}]`,
+		`[{"Id":1,"Mode":"tcp","Port":8000,"Client":{"Id":1}},
+		  {"Id":2,"Mode":"clientlink","Port":8001,"Client":{"Id":1},"LinkClientID":2,"LinkTargetPort":8002,"LinkProtocol":"tcp","LinkMode":"relay","ServerIp":"127.0.0.1"}]`,
+		`[]`)
+	for _, tc := range []struct {
+		mode               string
+		includeClientLinks bool
+		want               int
+	}{
+		{"all", true, 2},
+		{"all", false, 1},
+		{"clientlink", true, 1},
+		{"clientlink", false, 0},
+		{"tcp", true, 1},
+	} {
+		rows, total := s.ListTunnels(0, 0, tc.mode, 0, "", "Id", "asc", tc.includeClientLinks)
+		if len(rows) != tc.want || total != tc.want {
+			t.Errorf("mode %q, include client links %t: got %d rows of %d, want %d", tc.mode, tc.includeClientLinks, len(rows), total, tc.want)
+		}
 	}
 }
 
@@ -118,7 +142,7 @@ func TestListsSortByActualFlow(t *testing.T) {
 	if clients, _ := s.ListClients(0, 0, "", "ActualFlow", "desc", 0); len(clients) != 3 || clients[0].Id != 2 || clients[1].Id != 3 || clients[2].Id != 1 {
 		t.Fatalf("clients by actual flow desc: %d", len(clients))
 	}
-	if tunnels, _ := s.ListTunnels(0, 0, "tcp", 0, "", "ActualFlow", "asc"); len(tunnels) != 2 || tunnels[0].Id != 1 {
+	if tunnels, _ := s.ListTunnels(0, 0, "tcp", 0, "", "ActualFlow", "asc", false); len(tunnels) != 2 || tunnels[0].Id != 1 {
 		t.Fatal("tunnels by actual flow asc")
 	}
 	if hosts, _ := s.ListHosts(0, 0, 0, "", "ActualFlow", "desc"); len(hosts) != 2 || hosts[0].Host != "b.test" {

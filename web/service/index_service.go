@@ -129,7 +129,7 @@ func (s DefaultIndexService) ListTunnels(input TunnelListInput) ([]*model.Tunnel
 	if input.Type == model.ModeClientLink && !input.IsAdmin {
 		return nil, 0
 	}
-	return s.Backend.Runtime.ListTunnels(input.Offset, input.Limit, input.Type, input.ClientID, input.Search, input.Sort, input.Order)
+	return s.Backend.Runtime.ListTunnels(input.Offset, input.Limit, input.Type, input.ClientID, input.Search, input.Sort, input.Order, input.IsAdmin)
 }
 
 // SaveTunnelLaunchForm stores the start command form of a point-to-point

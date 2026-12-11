@@ -127,7 +127,7 @@ func (s stubRuntime) TunnelPortAvailable(tunnel *model.Tunnel) bool {
 	}
 	return true
 }
-func (stubRuntime) ListTunnels(int, int, string, int, string, string, string) ([]*model.Tunnel, int) {
+func (stubRuntime) ListTunnels(int, int, string, int, string, string, string, bool) ([]*model.Tunnel, int) {
 	return nil, 0
 }
 func (stubRuntime) AddTunnel(*model.Tunnel) error { return nil }

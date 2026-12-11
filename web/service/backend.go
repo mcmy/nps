@@ -69,7 +69,7 @@ type Runtime interface {
 	DeleteClientResources(int)
 	GenerateTunnelPort(*model.Tunnel) int
 	TunnelPortAvailable(*model.Tunnel) bool
-	ListTunnels(offset, limit int, tunnelType string, clientID int, search, sort, order string) ([]*model.Tunnel, int)
+	ListTunnels(offset, limit int, tunnelType string, clientID int, search, sort, order string, includeClientLinks bool) ([]*model.Tunnel, int)
 	AddTunnel(*model.Tunnel) error
 	// ReplaceTunnel binds the proposed service before committing its settings.
 	// On failure the previous configuration and running state are kept.
@@ -342,7 +342,7 @@ func (offlineRuntime) TunnelPortAvailable(tunnel *model.Tunnel) bool {
 	return ports.Allowed{}.TestTunnelPort(tunnel)
 }
 
-func (offlineRuntime) ListTunnels(int, int, string, int, string, string, string) ([]*model.Tunnel, int) {
+func (offlineRuntime) ListTunnels(int, int, string, int, string, string, string, bool) ([]*model.Tunnel, int) {
 	return nil, 0
 }
 
