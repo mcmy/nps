@@ -3,6 +3,7 @@ package holepunch
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"sync/atomic"
@@ -179,6 +180,9 @@ func (fr *familyRound) execute(_ context.Context) {
 		if errors.Is(err, errRun) {
 			held = append(held, it)
 			continue
+		}
+		if fr.w.lan[it.to.Addr()] {
+			rt.log(slog.LevelDebug, "holepunch: LAN probe", "family", fr.w.fam, "round", fr.run.plan.Round, "sent", err == nil)
 		}
 		if after {
 			fr.sandwichProbe(ctx, helper, nat.SandwichAfter)

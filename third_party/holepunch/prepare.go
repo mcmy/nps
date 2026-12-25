@@ -2,6 +2,7 @@ package holepunch
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -76,6 +77,7 @@ func (rt *runtime) prepare(sum stamped[protocol.ProbeSummary]) error {
 			continue
 		}
 		rejected := rt.countRejected(w, side)
+		rt.log(slog.LevelDebug, "holepunch: plan received", "family", side.Family, "lan_admitted", len(w.lan), "same_public_ip", w.samePublic, "rejected", rejected)
 		socks, _ := rt.socks.roundSockets(rt.g.Context(), w.primary, side.SocketsBeforeFiring(), roundPurpose(side))
 		fr := protocol.FamilyReady{Family: side.Family, Sockets: uint16(len(socks)), Clamped: clamped, Rejected: uint16(min(rejected, 0xFFFF))}
 		if w.fs.mapping != nil {

@@ -25,7 +25,7 @@ const CheapRounds = 2
 // rounds and lets their evidence end the ladder (TerminalReason).
 func summaryVerdict(in api.ClassifyInput, fams []familyPlan) bool {
 	for i, fp := range fams {
-		if fp.PairClass != PairRndRnd || !measuredRandom(in.Measured[0], fp.Family) || !measuredRandom(in.Measured[1], fp.Family) ||
+		if fp.SameLAN || fp.PairClass != PairRndRnd || !measuredRandom(in.Measured[0], fp.Family) || !measuredRandom(in.Measured[1], fp.Family) ||
 			laterRungRuns(in, fams, i) {
 			return false
 		}
@@ -105,6 +105,8 @@ func adviceFor(fams []familyPlan, pol protocol.Policy) protocol.Advice {
 	advice := protocol.AdviceRelayOnly
 	for _, f := range fams {
 		switch {
+		case f.SameLAN:
+			return ""
 		case f.PairClass == PairRndRnd || f.CheapOnly:
 		case slowViable(f, pol):
 			advice = protocol.AdviceBackgroundViable

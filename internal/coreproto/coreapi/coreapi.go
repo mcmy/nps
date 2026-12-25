@@ -525,6 +525,7 @@ type Exit interface {
 
 // DirectPath is a punched path on which QUIC is up.
 type DirectPath struct {
+	LAN   bool // confirmed on a local network
 	QUIC  *quic.Conn
 	Close func() // ends the path and its socket
 }

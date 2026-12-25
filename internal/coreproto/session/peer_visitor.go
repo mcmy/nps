@@ -25,6 +25,9 @@ const (
 	DefaultRelayIdle = time.Minute
 	visitorTick      = time.Second
 	punchMaxBackoff  = time.Minute
+	// A remote-only network change cannot wake our local network monitor.
+	// Recheck public paths for a LAN opportunity without disturbing traffic.
+	publicRefresh = 5 * time.Minute
 )
 
 // OuterSessions keeps the one session of a pure visitor to the server: dialed
@@ -321,18 +324,22 @@ type visitorLink struct {
 
 	peerAlgs []uint64 // what the provider decompresses (§7.2), set once
 
-	mu       sync.Mutex
-	punching bool
+	mu        sync.Mutex
+	punching  bool
+	stopPunch context.CancelFunc
 	// refused: the server said the link is gone (refusalReader).
 	refused atomic.Bool
 	// relayOff: the server stopped relaying the link while a direct path
 	// carried it; the link goes on direct only.
-	relayOff atomic.Bool
-	direct   *coreapi.DirectPath
-	upSince  time.Time           // the direct path up, continuously
-	upPath   *coreapi.DirectPath // the path that was up
-	backoff  *backoff.Backoff    // between failed punches, reset by a direct path
-	nextTry  time.Time
+	relayOff     atomic.Bool
+	direct       *coreapi.DirectPath
+	upSince      time.Time           // the direct path up, continuously
+	upPath       *coreapi.DirectPath // the path that was up
+	backoff      *backoff.Backoff    // between failed punches, reset by a direct path
+	nextTry      time.Time
+	retryAfter   time.Time
+	refreshAfter time.Time
+	refresh      bool
 
 	// suspended: the session lost every pipe and waits for one (rejoin);
 	// rejoining: a rejoin runs.
@@ -474,13 +481,30 @@ func (l *visitorLink) watchRelay(lc *linkConn) {
 }
 
 // start establishes the nested session on the first path (§9.3).
-func (l *visitorLink) start(ctx context.Context) error {
+func (l *visitorLink) start(ctx context.Context) (startErr error) {
+	l.ctx, l.cancel = context.WithCancel(l.v.ctx)
+	defer func() {
+		if startErr != nil {
+			l.cancel()
+			l.wg.Wait()
+			l.closeDirect()
+		}
+	}()
+	var pending <-chan pathOffer
 	var pipe zmux.PipeIO
 	var err error
 	mode := zmux.RecordSealed
 	if l.mode == wire.ConnDirect || l.relayOff.Load() {
 		mode = zmux.RecordBound
-		pipe, err = l.punch(ctx, false)
+		o := l.offerDirect(ctx, false)
+		pipe, l.direct, err = o.pipe, o.direct, o.err
+	} else if l.mode == wire.ConnAuto && l.v.cfg.Outer.d.cfg.Puncher != nil {
+		var o pathOffer
+		o, pending = l.firstAuto(ctx)
+		pipe, l.direct, err = o.pipe, o.direct, o.err
+		if l.direct != nil {
+			mode = zmux.RecordBound
+		}
 	} else {
 		pipe, err = l.openRelay(ctx)
 	}
@@ -489,6 +513,7 @@ func (l *visitorLink) start(ctx context.Context) error {
 	}
 	handle, psk, err := seal.DeriveHandlePSK(l.key, []byte(linkDomain), nil)
 	if err != nil {
+		zmux.ClosePipeIO(pipe)
 		return err
 	}
 	shape := l.v.cfg.Outer.d.nestedShaping(zmux.RoleClient)
@@ -500,24 +525,34 @@ func (l *visitorLink) start(ctx context.Context) error {
 			return nil, nil
 		}})
 	if err != nil {
-		l.closeDirect()
 		return err
 	}
 	l.peerAlgs = peerCompressAlgs(q)
 	cfg := shape.configure(nestedConfig(l.v.cfg.Outer.d.cfg.MaxLanes))
 	zc, err := zmux.Start(ctx, q, zmux.RoleClient, cfg)
 	if err != nil {
-		l.closeDirect()
 		return err
 	}
 	shape.attach(zc)
 	l.zc, l.shape = zc, shape
-	l.ctx, l.cancel = context.WithCancel(l.v.ctx)
+
 	if err := zc.HandleEvents(l.event); err != nil {
 		log.Debug("nested events not watched", "link", l.id, "err", err)
 	}
 	if err := rejectStreams(zc, func(wire.Op) bool { return false }); err != nil {
 		log.Debug("nested streams not refused", "link", l.id, "err", err)
+	}
+	if pending != nil {
+		l.mu.Lock()
+		l.punching = true
+		l.mu.Unlock()
+		l.wg.Go(func() {
+			select {
+			case o := <-pending:
+				l.punchDone(l.joinOffer(l.ctx, o))
+			case <-l.ctx.Done():
+			}
+		})
 	}
 	l.wg.Go(l.run)
 	path := "relay"
@@ -575,46 +610,39 @@ func (r *refusalReader) SetReadDeadline(t time.Time) error {
 	return nil
 }
 
-// punch makes a direct path and opens a pipe on it.
-func (l *visitorLink) punch(ctx context.Context, background bool) (zmux.PipeIO, error) {
+// offerDirect makes a direct path and opens a pipe on it.
+func (l *visitorLink) offerDirect(ctx context.Context, background bool) pathOffer {
 	s, err := l.v.cfg.Outer.get(ctx)
 	if err != nil {
-		return zmux.PipeIO{}, err
+		return pathOffer{err: err}
 	}
 	if s.d.cfg.Puncher == nil {
-		return zmux.PipeIO{}, errors.New("no puncher")
+		return pathOffer{err: errors.New("no puncher")}
 	}
 	info, err := wire.AppendPathOpen(&wire.PathOpen{Op: wire.OpPunch, LinkID: l.id, Background: background})
 	if err != nil {
-		return zmux.PipeIO{}, err
+		return pathOffer{err: err}
 	}
 	st, err := s.zc.OpenStreamSync(ctx)
 	if err != nil {
-		return zmux.PipeIO{}, err
+		return pathOffer{err: err}
 	}
 	lc := &linkConn{Stream: st, local: s.zc.LocalAddr(), remote: s.zc.RemoteAddr()}
 	if err := st.SetPreamble(info); err != nil || st.Flush() != nil {
 		lc.abort(wire.CodeInternal)
-		return zmux.PipeIO{}, errors.New("punch not opened")
+		return pathOffer{err: errors.New("punch not opened")}
 	}
 	path, err := s.d.cfg.Puncher.Punch(ctx, lc, background, false)
 	_ = lc.Close()
 	if err != nil {
-		return zmux.PipeIO{}, err
+		return pathOffer{err: err}
 	}
 	p, err := zmuxquic.ConnPipe(ctx, path.QUIC)
 	if err != nil {
 		path.Close()
-		return zmux.PipeIO{}, err
+		return pathOffer{err: err}
 	}
-	l.mu.Lock()
-	old := l.direct
-	l.direct = path
-	l.mu.Unlock()
-	if old != nil {
-		old.Close()
-	}
-	return p, nil
+	return pathOffer{pipe: p, direct: path}
 }
 
 // closeUpPath closes the path that went down: not one punched since, which
@@ -698,11 +726,17 @@ func (l *visitorLink) rejoinOnce() error {
 	ctx, cancel := context.WithTimeout(l.ctx, 2*time.Minute)
 	defer cancel()
 	if l.mode == wire.ConnDirect || l.relayOff.Load() {
-		pipe, err := l.punch(ctx, false)
-		if err != nil {
-			return err
+		l.mu.Lock()
+		if l.punching {
+			l.mu.Unlock()
+			return errors.New("punch in progress")
 		}
-		_, err = l.zc.AddPipe(ctx, pipe, zmux.PipeOptions{})
+		l.punching = true
+		l.refresh = false
+		l.stopPunch = cancel
+		l.mu.Unlock()
+		err := l.joinOffer(ctx, l.offerDirect(ctx, false))
+		l.punchDone(err)
 		return err
 	}
 	pipe, err := l.openRelay(ctx)
@@ -757,6 +791,12 @@ func (l *visitorLink) run() {
 	defer l.shape.detach()
 	defer l.closeDirect()
 	defer l.cancel()
+	var changed chan struct{}
+	if watcher, ok := l.v.cfg.Outer.d.cfg.Puncher.(interface{ WatchNetwork(chan<- struct{}) func() }); ok && l.mode == wire.ConnAuto {
+		changed = make(chan struct{}, 1)
+		defer watcher.WatchNetwork(changed)()
+	}
+	var refreshAt time.Time
 	t := time.NewTicker(l.v.cfg.Tick)
 	defer t.Stop()
 	for {
@@ -765,7 +805,14 @@ func (l *visitorLink) run() {
 			return
 		case <-l.ctx.Done():
 			return
-		case <-t.C:
+		case <-changed:
+			refreshAt = time.Now().Add(time.Second)
+			continue
+		case now := <-t.C:
+			if !refreshAt.IsZero() && !now.Before(refreshAt) {
+				l.networkChanged(now)
+				refreshAt = time.Time{}
+			}
 		}
 		if l.refused.Load() {
 			// A refused relay beside an active direct path is the relay
@@ -802,6 +849,7 @@ func (l *visitorLink) step() {
 	wasUp := !l.upSince.IsZero()
 	if directUp && !wasUp {
 		l.upSince, l.upPath = now, l.direct
+		l.refreshAfter = now.Add(publicRefresh)
 		l.backoff.Reset()
 		l.nextTry = time.Time{}
 	}
@@ -809,6 +857,10 @@ func (l *visitorLink) step() {
 		l.upSince = time.Time{}
 	}
 	upSince, punching := l.upSince, l.punching
+	refresh := (l.refresh || directUp && !now.Before(l.refreshAfter)) && l.direct != nil && !l.direct.LAN
+	if directUp && !refresh {
+		l.refresh = false
+	}
 	l.mu.Unlock()
 	if directUp && !wasUp {
 		log.Info("p2p link path", "link", l.id, "path", "direct")
@@ -828,8 +880,8 @@ func (l *visitorLink) step() {
 			}
 		}
 	}
-	if !directUp && l.mode == wire.ConnAuto && !l.relayOff.Load() && !punching {
-		l.startPunch(now, relay != nil)
+	if (!directUp || refresh) && l.mode == wire.ConnAuto && !l.relayOff.Load() && !punching {
+		punching = l.startPunch(now, relay != nil || directUp)
 	}
 	l.v.cfg.Outer.setNeed(l.v, relay != nil || punching || !directUp)
 }
@@ -853,41 +905,23 @@ func punchWait(err error, backoff time.Duration) time.Duration {
 }
 
 // startPunch tries a direct path in the background, backing off.
-func (l *visitorLink) startPunch(now time.Time, background bool) {
+func (l *visitorLink) startPunch(now time.Time, background bool) bool {
 	l.mu.Lock()
-	if l.punching || now.Before(l.nextTry) {
+	if l.punching || now.Before(l.nextTry) || now.Before(l.retryAfter) {
 		l.mu.Unlock()
-		return
+		return false
 	}
 	l.punching = true
+	l.refresh = false
+	l.refreshAfter = now.Add(publicRefresh)
+	ctx, cancel := context.WithTimeout(l.ctx, 2*time.Minute)
+	l.stopPunch = cancel
 	l.mu.Unlock()
 	l.wg.Go(func() {
-		err := l.joinDirect(background)
-		l.mu.Lock()
-		l.punching = false
-		if err != nil {
-			l.nextTry = time.Now().Add(punchWait(err, l.backoff.Next()))
-		}
-		l.mu.Unlock()
-		if err != nil && l.ctx.Err() == nil {
-			log.Debug("direct path not made", "link", l.id, "err", err)
-		}
+		defer cancel()
+		l.punchDone(l.joinOffer(ctx, l.offerDirect(ctx, background)))
 	})
-}
-
-func (l *visitorLink) joinDirect(background bool) error {
-	ctx, cancel := context.WithTimeout(l.ctx, 2*time.Minute)
-	defer cancel()
-	pipe, err := l.punch(ctx, background)
-	if err != nil {
-		return err
-	}
-	mode := zmux.RecordBound
-	if _, err := l.zc.AddPipe(ctx, pipe, zmux.PipeOptions{RecordMode: zmux.Set(mode)}); err != nil {
-		l.closeDirect()
-		return err
-	}
-	return nil
+	return true
 }
 
 // ConnModeOf is the wire value of a section's conn_mode.
