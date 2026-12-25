@@ -79,9 +79,6 @@ func (rt *runtime) logProgress(ev progressEvent) {
 	if ev.detail != "" {
 		args = append(args, "detail", ev.detail)
 	}
-	if ev.remote.IsValid() {
-		args = append(args, "remote", ev.remote.String())
-	}
 	rt.log(level, "holepunch: progress", args...)
 }
 
@@ -106,7 +103,7 @@ func (rt *runtime) logFailure(e *Error) {
 		args = append(args, "retry_after", e.RetryAfter)
 	}
 	if e.Err != nil {
-		args = append(args, "err", e.Err.Error())
+		args = append(args, "has_error", true)
 	}
 	rt.log(slog.LevelWarn, "holepunch: session failed", args...)
 }
@@ -117,7 +114,7 @@ func (rt *runtime) logFailure(e *Error) {
 func (rt *runtime) logDone(s *Session) {
 	r := s.result
 	rt.log(slog.LevelInfo, "holepunch: session done", "family", string(r.Path.Family), "kind", string(r.Path.Kind),
-		"local", r.Path.LocalAddr.String(), "remote", r.Path.RemoteAddr.String(), "rtt", r.Path.RTT,
+		"rtt", r.Path.RTT,
 		"extra_paths", len(r.ExtraPaths), "rounds", r.Rounds, "variant", r.Variant, "total", r.Timing.Total)
 }
 

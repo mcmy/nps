@@ -94,7 +94,7 @@ func (ad *admission) admitDirect(p int, fam protocol.Family, a netip.AddrPort) (
 	knownIP := slices.Contains(ad.verified[p][fam], ip)
 	facts := engine.TargetFacts{KnownEndpoint: ad.endpoints[p][a], Verified: knownIP, Reported: slices.Contains(ad.reported[p][fam], ip),
 		Overlay: ad.pair.SharedOverlay[fam] && slices.Contains(ad.overlay[p][fam], ip),
-		LAN:     ad.pair.LikelySameLAN[fam] && slices.Contains(ad.lan[p][fam], ip) || ad.pair.SamePublicIP[fam] && slices.Contains(ad.upstream[p][fam], a)}
+		LAN:     ad.pair.LikelySameLAN[fam] && ad.endpoints[p][a] && slices.Contains(ad.lan[p][fam], ip) || ad.pair.SamePublicIP[fam] && slices.Contains(ad.upstream[p][fam], a)}
 	_, rule := engine.DirectTarget(fam, a, facts)
 	switch {
 	case rule != "":

@@ -72,6 +72,7 @@ type reportedData struct {
 
 // PlannedData is the data of EvPlanned.
 type plannedData struct {
+	LANReason     [2]string
 	Pair          protocol.PairFacts
 	LANCandidates [2]int
 	LANAdvertised [2]int

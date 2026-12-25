@@ -1,6 +1,7 @@
 package holepunch
 
 import (
+	"log/slog"
 	"net/netip"
 	"sync"
 	"time"
@@ -166,6 +167,7 @@ func (rt *runtime) onPeerPacket(s *udpSock, from netip.AddrPort, h *udpwire.Head
 	fs.cnt.verified.Add(1)
 	pa := st.notePeer(s.fam, s.local, from, h.Type == udpwire.TSuccess)
 	if pa.first {
+		rt.log(slog.LevelDebug, "holepunch: authenticated contact", "family", s.fam, "round", pa.round, "lan", w.lan[from.Addr()])
 		rt.phases.advanceFamily(s.fam, protocol.PhaseNegotiating, stageFirstPeerPacket, at)
 		rt.progress(progressEvent{stage: stageFirstPeerPacket, status: protocol.StatusOK, family: s.fam, round: pa.round, remote: from})
 	}

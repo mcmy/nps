@@ -26,6 +26,7 @@ type planIn struct {
 
 // planOut is what the planning computed outside the lock.
 type planOut struct {
+	lanReason          [2]string
 	views, pviews, raw [2]protocol.PeerView
 	pair               protocol.PairFacts
 	cls                plan.Classification
@@ -252,10 +253,8 @@ func withoutFamily(v protocol.PeerView, f protocol.Family) protocol.PeerView {
 
 // pairFacts computes what only a server seeing both clients knows. A shared
 // family is unverified in NoObserver mode (every family) or when no
-// observer covers it; the pair is on one LAN when it shares the public
-// IP and the LAN prefixes intersect, and shares an overlay when both
-// sides reported overlay addresses: the server cannot tell whether
-// two tunnels reach each other, and trying costs two packets a target.
+// observer covers it. A LAN match is a hint to try a bounded, authenticated
+// Direct stage. Public address equality remains a separate hairpin hint.
 func (s *session) pairFacts(in planIn, out *planOut) protocol.PairFacts {
 	var p protocol.PairFacts
 	for _, f := range [2]protocol.Family{protocol.FamilyUDP6, protocol.FamilyUDP4} {
@@ -271,12 +270,6 @@ func (s *session) pairFacts(in planIn, out *planOut) protocol.PairFacts {
 			}
 			p.Unverified[f] = true
 		}
-		var left, right []netip.Prefix
-		// Wider, self-reported prefixes are only used with a shared
-		// observed public address in the default bounded-target mode.
-		if !p.Unverified[f] && s.c.cfg.Targets != TargetsVerifiedOnly {
-			left, right = reportPrefixes(in.reports[0], f), reportPrefixes(in.reports[1], f)
-		}
 		if hasOverlay(a) && hasOverlay(b) {
 			if p.SharedOverlay == nil {
 				p.SharedOverlay = map[protocol.Family]bool{}
@@ -288,17 +281,31 @@ func (s *session) pairFacts(in planIn, out *planOut) protocol.PairFacts {
 				p.SamePublicIP = map[protocol.Family]bool{}
 			}
 			p.SamePublicIP[f] = true
-			if sameLAN(a, b, left, right) {
-				if p.LikelySameLAN == nil {
-					p.LikelySameLAN = map[protocol.Family]bool{}
-				}
-				p.LikelySameLAN[f] = true
-			}
 		}
-		// Two sides the server saw at private addresses reach it without
-		// NAT; their PublicIP are their own LAN addresses, so sharing a
-		// LAN prefix is what puts them on one LAN.
-		if a.Traits.LANObserved && b.Traits.LANObserved && sameLAN(a, b, nil, nil) {
+		reports := [2]protocol.FamilyReport{familyReport(in.reports[0], f), familyReport(in.reports[1], f)}
+		bounded := !p.Unverified[f] && s.c.cfg.Targets == TargetsBounded
+		verified := func(v protocol.FamilyView) bool {
+			return slices.ContainsFunc(v.Endpoints, func(e protocol.Endpoint) bool { return e.VerifiedPublicPrimary(f) })
+		}
+		var matched bool
+		out.lanReason[f.Index()] = "policy_or_unverified"
+		switch {
+		case a.Traits.LANObserved && b.Traits.LANObserved:
+			matched = sameLAN(a, b, nil, nil)
+			out.lanReason[f.Index()] = "lan_observed"
+		case bounded && verified(a) && verified(b) && len(reports[0].LocalPrefixes) > 0 && len(reports[1].LocalPrefixes) > 0:
+			matched = matchLAN(out, f, reports, p.SamePublicIP[f])
+		case p.SamePublicIP[f]:
+			var left, right []netip.Prefix
+			if bounded {
+				left, right = reports[0].LocalPrefixes, reports[1].LocalPrefixes
+			}
+			matched = sameLAN(a, b, left, right)
+			out.lanReason[f.Index()] = "legacy_shared_ip"
+		case bounded && verified(a) && verified(b):
+			out.lanReason[f.Index()] = "missing_prefix"
+		}
+		if matched {
 			if p.LikelySameLAN == nil {
 				p.LikelySameLAN = map[protocol.Family]bool{}
 			}
@@ -369,17 +376,6 @@ func selfReportedOnly(v protocol.FamilyView) bool {
 // hasOverlay reports whether a view carries an overlay endpoint.
 func hasOverlay(v protocol.FamilyView) bool {
 	return slices.ContainsFunc(v.Endpoints, func(e protocol.Endpoint) bool { return e.Source == protocol.EndpointOverlay })
-}
-
-// reportPrefixes returns the masks received over the authenticated signal.
-// Prefixes remain coordinator input and are never forwarded to a peer.
-func reportPrefixes(report protocol.ProbeReport, family protocol.Family) []netip.Prefix {
-	for _, f := range report.Families {
-		if f.Family == family {
-			return f.LocalPrefixes
-		}
-	}
-	return nil
 }
 
 // lanPrefix uses an exact reported interface mask when available. Legacy
@@ -584,6 +580,7 @@ func (s *session) takePlanLocked(in planIn, out planOut, now time.Duration) (eff
 	}
 	st.updated = now
 	st.plan.planned = true
+	st.plan.lanReason = out.lanReason
 	st.plan.views, st.plan.pviews, st.plan.rawViews = out.views, out.pviews, out.raw
 	st.adm.pair, st.plan.cls, st.plan.cin, st.plan.planner, st.plan.memory = out.pair, out.cls, out.cin, out.planner, out.memory
 	st.plan.transport = out.mode
@@ -720,7 +717,7 @@ func (s *session) applyRound1Locked(d decision, nowT time.Time) effects {
 	s.rearmLocked(now)
 	s.c.emit(event{Kind: evPlanned, At: nowT, SessionID: s.id, Labels: s.labels, Data: plannedData{
 		PairClass: st.plan.cls.PairClass, Variant: st.rounds.cur.name, Budget: st.rounds.cur.class, MemoryHit: st.plan.memHit,
-		Transport: st.plan.transport, Pair: st.adm.pair.Clone(), LANCandidates: lanCandidates, LANAdvertised: lanAdvertised, LANPlanned: lanPlanned,
+		Transport: st.plan.transport, Pair: st.adm.pair.Clone(), LANReason: st.plan.lanReason, LANCandidates: lanCandidates, LANAdvertised: lanAdvertised, LANPlanned: lanPlanned,
 	}})
 	return fx
 }
