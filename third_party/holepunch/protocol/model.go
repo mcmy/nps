@@ -89,9 +89,12 @@ type FamilyReport struct {
 	PortMap *PortMapReport `json:"port_map,omitempty"` // self-reported; later results go in punch_ready
 	// PortMapFailed: the port mapping attempt of the primary socket ended
 	// without a mapping, so punch_ready will carry none either.
-	PortMapFailed bool           `json:"port_map_failed,omitempty"`
-	LocalAddrs    []netip.Addr   `json:"local_addrs,omitempty"`    // <= 16; overlay addresses left out
-	LocalPrefixes []netip.Prefix `json:"local_prefixes,omitempty"` // <= 16; address and interface mask, coordinator only
+	PortMapFailed bool `json:"port_map_failed,omitempty"`
+	// PrimaryWildcard says the primary socket listens on all addresses of
+	// this family. Its Local field still identifies the outbound route.
+	PrimaryWildcard bool           `json:"primary_wildcard,omitempty"`
+	LocalAddrs      []netip.Addr   `json:"local_addrs,omitempty"`    // <= 16; overlay addresses left out
+	LocalPrefixes   []netip.Prefix `json:"local_prefixes,omitempty"` // <= 16; address and interface mask, coordinator only
 	// Overlay are the host's addresses of the family classified as overlay
 	// by hostaddr.IsOverlay, including addresses in 100.64.0.0/10. The primary
 	// socket listens on them and they form a separate class of candidates.

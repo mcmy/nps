@@ -175,6 +175,8 @@ type sessionState struct {
 
 // planState is the session plan and the planning under way.
 type planState struct {
+	lanReason [2]string
+
 	gen      uint64       // changes invalidate planning done outside the lock (planTicket)
 	planner  plan.Planner // switches to the default planner after a panic
 	cls      plan.Classification

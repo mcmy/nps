@@ -1,6 +1,7 @@
 package holepunch
 
 import (
+	"log/slog"
 	"net"
 	"net/netip"
 	"slices"
@@ -50,9 +51,27 @@ func (rt *runtime) interfaceAddrs() []hostAddr {
 	}
 	if pe != nil || err != nil {
 		rt.addWarn(protocol.WarnInterfaceListUnavailable)
+		rt.log(slog.LevelDebug, "holepunch: interfaces", "reason", "unavailable")
 		return nil
 	}
-	return hostAddrsOf(ifaces, addrs)
+	hosts := hostAddrsOf(ifaces, addrs)
+	if rt.logEnabled(slog.LevelDebug) {
+		var down, overlay, unusable, private int
+		for _, h := range hosts {
+			switch {
+			case !h.live:
+				down++
+			case h.overlay:
+				overlay++
+			case netaddr.Unusable(h.addr):
+				unusable++
+			case netaddr.LANHost(h.prefix, h.addr):
+				private++
+			}
+		}
+		rt.log(slog.LevelDebug, "holepunch: interfaces", "interfaces", len(ifaces), "addresses", len(hosts), "down_or_loopback", down, "overlay", overlay, "unusable", unusable, "private_hosts", private)
+	}
+	return hosts
 }
 
 // readHosts reads the host's interfaces once, at punch_start: every address
@@ -90,7 +109,7 @@ func localAddrs(f protocol.Family, hosts []hostAddr) []netip.Addr {
 		if len(out) == protocol.MaxLocalAddrs {
 			break
 		}
-		if a := h.addr; h.lanAddr() && f.Matches(a) && !netaddr.Unusable(a) {
+		if a := h.addr; h.lanAddr() && f.Matches(a) && !netaddr.Unusable(a) && !slices.Contains(out, a) {
 			out = append(out, a)
 		}
 	}
@@ -122,7 +141,7 @@ func (rt *runtime) overlayAddrs(fs *famState) []netip.Addr {
 	}
 	var out []netip.Addr
 	for _, h := range rt.hosts {
-		if a := h.addr; len(out) < protocol.MaxOverlayAddrs && h.live && h.overlay && fs.fam.Matches(a) && !netaddr.Unusable(a) {
+		if a := h.addr; len(out) < protocol.MaxOverlayAddrs && h.live && h.overlay && fs.fam.Matches(a) && !netaddr.Unusable(a) && !slices.Contains(out, a) {
 			out = append(out, a)
 		}
 	}

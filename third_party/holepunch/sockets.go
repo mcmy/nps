@@ -58,10 +58,11 @@ var (
 // every write goes through the sender, which holds the socket's write turn
 // for the duration of the hop-limit change and the write.
 type udpSock struct {
-	conn  net.PacketConn
-	owner *connOwner // the session group's handle on conn
-	fam   protocol.Family
-	local netip.AddrPort
+	conn     net.PacketConn
+	owner    *connOwner // the session group's handle on conn
+	fam      protocol.Family
+	local    netip.AddrPort
+	wildcard bool // the actual bind before concreteLocal selected an outbound address
 
 	turn     chan struct{} // the write turn: one write (and hop change) at a time
 	hop      hopCtl
@@ -467,14 +468,14 @@ func (p *socketPool) openWith(ctx context.Context, fam protocol.Family, purpose 
 		p.unreserve()
 		return nil, net.ErrClosed
 	}
-	local := p.concreteLocal(ctx, fam, conn)
+	local, wildcard := p.concreteLocal(ctx, fam, conn)
 	if sb, ok := conn.(interface{ SetReadBuffer(int) error }); ok {
 		if pe := life.Safe("setreadbuffer", func() { _ = sb.SetReadBuffer(rcvbuf) }); pe != nil {
 			p.panics.Add(1)
 		}
 	}
 	s := &udpSock{
-		conn: conn, owner: owner, fam: fam, id: nat.SocketID(fam, index), local: local,
+		conn: conn, owner: owner, fam: fam, id: nat.SocketID(fam, index), local: local, wildcard: wildcard,
 		turn: make(chan struct{}, 1), readDone: make(chan struct{}), op: p.op,
 		rate: newBucket(preRatePerSec, preRateBurst),
 	}
@@ -529,16 +530,16 @@ var errNilConn = errors.New("holepunch: Network.ListenPacket returned a nil conn
 
 // concreteLocal returns the socket's local address with a wildcard replaced
 // by the family's outbound address (Result.LocalAddr is always concrete).
-func (p *socketPool) concreteLocal(ctx context.Context, fam protocol.Family, conn net.PacketConn) netip.AddrPort {
+func (p *socketPool) concreteLocal(ctx context.Context, fam protocol.Family, conn net.PacketConn) (netip.AddrPort, bool) {
 	var la net.Addr
 	if pe := life.Safe("localaddr", func() { la = conn.LocalAddr() }); pe != nil {
 		p.panics.Add(1)
 	}
 	ap, _ := netaddr.FromNetAddr(la)
 	if ap.Addr().IsValid() && !ap.Addr().IsUnspecified() {
-		return ap
+		return ap, false
 	}
-	return netip.AddrPortFrom(p.outboundAddr(ctx, fam), ap.Port())
+	return netip.AddrPortFrom(p.outboundAddr(ctx, fam), ap.Port()), ap.Addr().IsUnspecified()
 }
 
 // outboundAddr asks the Network once per family for the outbound address.

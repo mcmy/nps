@@ -23,7 +23,7 @@ func coordinationRecord(e event, level slog.Level) slog.Record {
 		rec.Add("pair_class", string(data.PairClass), "variant", data.Variant)
 		for _, family := range data.Pair.SharedFamilies {
 			rec.Add(string(family)+"_same_public_ip", data.Pair.SamePublicIP[family],
-				string(family)+"_same_lan", data.Pair.LikelySameLAN[family])
+				string(family)+"_same_lan", data.Pair.LikelySameLAN[family], string(family)+"_lan_match", data.LANReason[family.Index()])
 		}
 		rec.Add("initiator_lan_candidates", data.LANCandidates[0], "responder_lan_candidates", data.LANCandidates[1],
 			"initiator_lan_advertised", data.LANAdvertised[0], "responder_lan_advertised", data.LANAdvertised[1],

@@ -94,6 +94,21 @@ func Private(a netip.Addr) bool {
 	return a.IsPrivate() || a.IsLinkLocalUnicast() || IsCGN(a)
 }
 
+// LANHost checks a private unicast host against a real interface mask.
+// Exclude the subnet address and directed broadcast on IPv4 LANs.
+func LANHost(p netip.Prefix, ip netip.Addr) bool {
+	if p.Bits() <= 0 || !ip.IsPrivate() || !p.Contains(ip) {
+		return false
+	}
+	if !ip.Is4() || p.Bits() >= 31 {
+		return true
+	}
+	b := ip.As4()
+	mask := uint32(1)<<(32-p.Bits()) - 1
+	host := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) & mask
+	return host != 0 && host != mask
+}
+
 // Public reports whether a is a global unicast address outside every LAN
 // scope: ScopeOf(a) == ScopeGlobal. Only such an address of a peer is aimed
 // at without a server's verification, in a family the server could not
