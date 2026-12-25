@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/djylb/holepunch"
+	"github.com/djylb/holepunch/protocol"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/slogx"
@@ -140,9 +141,9 @@ func p2pQUIC(ctx context.Context, sess *holepunch.Session, base *quic.Config, al
 	}
 	if err != nil {
 		_ = tr.Close()
-		return nil, fmt.Errorf("p2p quic with %v: %w", peer, err)
+		return nil, fmt.Errorf("p2p quic: %w", err)
 	}
-	return &coreapi.DirectPath{QUIC: qc, Close: func() {
+	return &coreapi.DirectPath{QUIC: qc, LAN: res.Path.Kind == protocol.PathLAN, Close: func() {
 		_ = qc.CloseWithError(0, "")
 		_ = tr.Close()
 		_ = sess.Close()

@@ -164,6 +164,17 @@ func (systemNetwork) OutboundAddr(ctx context.Context, network string) (netip.Ad
 	if strings.HasSuffix(network, "6") {
 		target, nw = outboundProbe6, "udp6"
 	}
+	return udpSource(ctx, nw, target)
+}
+
+// RouteSource asks the kernel which address a wildcard socket would use
+// for this endpoint. A UDP connect sends no data and respects policy routes.
+func (systemNetwork) RouteSource(ctx context.Context, dst netip.AddrPort) (netip.Addr, error) {
+	return udpSource(ctx, "udp", dst.String())
+}
+
+//holepunch:netimpl
+func udpSource(ctx context.Context, nw, target string) (netip.Addr, error) {
 	var d net.Dialer
 	c, err := d.DialContext(ctx, nw, target)
 	if err != nil {

@@ -165,6 +165,7 @@ type policyUDP5 interface {
 // corePuncher makes direct paths with holepunch and pinned QUIC on the
 // punched socket.
 type corePuncher struct {
+	changes networkChanges
 	network holepunch.Network
 	sockets holepunch.SocketOptions
 	quic    *quic.Config
@@ -222,6 +223,8 @@ func (p *corePuncher) Punch(ctx context.Context, ctrl net.Conn, background, acce
 		return nil, err
 	}
 	path, err := p2pQUIC(ctx, sess, p.quic, p.alpn, accept)
+	result := sess.Result()
+	p2pLog.Debug("p2p transport", "session_id", result.SessionID, "role", result.Role, "family", result.Path.Family, "kind", result.Path.Kind, "pinned_quic", err == nil)
 	if err != nil {
 		_ = sess.Close()
 		return nil, err

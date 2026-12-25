@@ -1,11 +1,14 @@
 package holepunch
 
 import (
+	"context"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"sync/atomic"
 
 	"github.com/djylb/holepunch/internal/candidate"
+	"github.com/djylb/holepunch/internal/life"
 	"github.com/djylb/holepunch/internal/netaddr"
 	"github.com/djylb/holepunch/internal/plan"
 	"github.com/djylb/holepunch/protocol"
@@ -65,7 +68,7 @@ func (w *worker) admit(rt *runtime, ap netip.AddrPort, kind protocol.StageKind) 
 	limit, rule := plan.DirectTarget(w.fam, ap, plan.TargetFacts{
 		KnownEndpoint: w.endpoints[ap] || w.isRemapped(ap),
 		Verified:      w.verifiedIP(a),
-		LAN:           w.lan[a], Overlay: w.overlay[a],
+		LAN:           w.lan[a] && w.endpoints[ap], Overlay: w.overlay[a],
 		Reported: w.unverified && w.reported[a],
 	})
 	return rule == "", limit
@@ -190,6 +193,37 @@ func (w *worker) adoptRemap(ap netip.AddrPort) {
 	}
 }
 
+// onLink independently checks a cross-exit LAN target against the
+// interfaces behind this family's actual primary socket.
+func (rt *runtime) onLink(fs *famState, ap netip.AddrPort) bool {
+	if rt.isLocal(ap.Addr()) || ap.Port() < netaddr.MinUserPort || plan.SensitivePort(ap.Port()) {
+		return false
+	}
+	source := fs.primary.local.Addr()
+	if fs.primary.wildcard {
+		source = netip.Addr{}
+		if routes, ok := rt.netw.(interface {
+			RouteSource(context.Context, netip.AddrPort) (netip.Addr, error)
+		}); ok {
+			var err error
+			pe := life.Safe("network.routesource", func() { source, err = routes.RouteSource(rt.g.Context(), ap) })
+			if pe != nil {
+				rt.cnt.callbackPanics.Add(1)
+			}
+			if pe != nil || err != nil || !source.IsValid() {
+				return false
+			}
+		}
+	}
+	for _, h := range rt.hosts {
+		if h.lanAddr() && (!source.IsValid() || source.Unmap() == h.addr) &&
+			netaddr.LANHost(h.prefix, h.addr) && netaddr.LANHost(h.prefix, ap.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
 // sameHost reports whether a Direct target on one of this host's addresses
 // is the peer itself, running on this host: a LAN address of the peer at a
 // port no socket of this session holds. The port rule and the role check
@@ -261,7 +295,11 @@ func newWorker(rt *runtime, fs *famState, sum *protocol.ProbeSummary) *worker {
 			w.verified[a] = true
 			w.allow[ap.Port()] = struct{}{}
 		case e.Source == protocol.EndpointLAN && sameLAN && len(w.lan) < protocol.MaxLANTargets && netaddr.Private(a):
-			w.lan[a] = true
+			if w.samePublic || w.selfTraits.LANObserved && w.peerTraits.LANObserved || rt.onLink(fs, ap) {
+				w.lan[a] = true
+			} else {
+				rt.log(slog.LevelDebug, "holepunch: LAN target rejected", "family", fs.fam, "reason", "local_address_port_or_route")
+			}
 		case w.unverified && netaddr.Public(a) && len(w.reported) < protocol.MaxReportedIPs:
 			w.reported[a] = true
 		}

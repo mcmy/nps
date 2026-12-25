@@ -2,6 +2,7 @@ package holepunch
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"net/netip"
 	"slices"
@@ -403,6 +404,7 @@ func (rt *runtime) writeReport(bound, unprobed []*famState, early bool, measured
 				fr.Traits = fs.result.Traits
 				fs.mu.Unlock()
 			}
+			fr.PrimaryWildcard = fs.primary.wildcard
 			fr.LocalAddrs = localAddrs(fs.fam, rt.hosts)
 			fr.LocalPrefixes = localPrefixes(fs.fam, rt.hosts)
 			fr.Overlay = rt.overlayAddrs(fs)
@@ -432,6 +434,7 @@ func (rt *runtime) writeReport(bound, unprobed []*famState, early bool, measured
 		fr := res.Table.Snapshot()
 		fr.Failure = res.Failure
 		fr.Traits = res.Traits
+		fr.PrimaryWildcard = fs.primary.wildcard
 		fr.LocalAddrs = localAddrs(fs.fam, rt.hosts)
 		fr.LocalPrefixes = localPrefixes(fs.fam, rt.hosts)
 		fr.Overlay = rt.overlayAddrs(fs)
@@ -447,10 +450,11 @@ func (rt *runtime) writeReport(bound, unprobed []*famState, early bool, measured
 	for _, fs := range unprobed {
 		reports = append(reports, protocol.FamilyReport{
 			Family: fs.fam, Failure: protocol.ReasonNoProbeEndpoint,
-			Sockets:       []protocol.SocketReport{{ID: fs.primary.id, Kind: protocol.SocketPrimary, Local: fs.primary.local}},
-			LocalAddrs:    localAddrs(fs.fam, rt.hosts),
-			LocalPrefixes: localPrefixes(fs.fam, rt.hosts),
-			Overlay:       rt.overlayAddrs(fs),
+			Sockets:         []protocol.SocketReport{{ID: fs.primary.id, Kind: protocol.SocketPrimary, Local: fs.primary.local}},
+			PrimaryWildcard: fs.primary.wildcard,
+			LocalAddrs:      localAddrs(fs.fam, rt.hosts),
+			LocalPrefixes:   localPrefixes(fs.fam, rt.hosts),
+			Overlay:         rt.overlayAddrs(fs),
 		})
 		caps = append(caps, protocol.FamilyCaps{Family: fs.fam, LowTTL: rt.lowTTLCapable(fs)})
 	}
@@ -465,6 +469,9 @@ func (rt *runtime) writeReport(bound, unprobed []*famState, early bool, measured
 			cause = f.panic
 		}
 		return fail(r, f.detail, cause)
+	}
+	for _, fr := range reports {
+		rt.log(slog.LevelDebug, "holepunch: interface report", "family", fr.Family, "early", early, "wildcard", fr.PrimaryWildcard, "addresses", len(fr.LocalAddrs), "prefixes", len(fr.LocalPrefixes), "overlay", len(fr.Overlay))
 	}
 	rep := protocol.ProbeReport{
 		SessionID: rt.start.SessionID,
